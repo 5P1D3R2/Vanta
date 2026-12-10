@@ -340,7 +340,7 @@ input,select,textarea{font-family:'Plus Jakarta Sans',system-ui,sans-serif;backg
 <div id="ov"></div>
 
 <script>
-const API_BASE='https://paloption-a0ax.onrender.com';
+const API_BASE='https://vanta-1-7q8l.onrender.com';
 const $=id=>document.getElementById(id);
 let tok=localStorage.pt||'',U=null,acc='real',mode='auto',snd=true,pts=[],tms=[],digs=[],lastT=0,zm=60,tabP=1,auto=null,kind='eo',barrier=5,sym='R_10_1s',SYMS=[],RTP=0.976,lastRes=null,poll=null,lastRun={n:0,w:0,l:0,pl:0},sess={demo:{n:0,w:0,pl:0},real:{n:0,w:0,pl:0}};
 async function api(p,b){const r=await fetch(API_BASE+'/api/'+p,{method:b?'POST':'GET',headers:{'Content-Type':'application/json',Authorization:'Bearer '+tok},body:b?JSON.stringify(b):undefined});const j=await r.json();if(!r.ok)throw j.error||'Error';return j}
