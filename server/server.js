@@ -1,2230 +1,402 @@
-/* VANTA backend v6.3 · TinyPesa STK Push (auto-credit) · USDT TRC20 · referrals · admins · min stake 0.35
-   ENVIRONMENT:
-   MONGO_URI
-   JWT_SECRET
-   TINYPESA_API_KEY
-   MPESA_CB_SECRET
-   ADMIN_EMAIL
-
-   OPTIONAL:
-   ADMIN_EMAILS (comma-separated; any number of emails, e.g. a@x.com,b@y.com)
-   TINYPESA_LINK_SLUG (default vantabinary2)
-   DEMO_WIN_RATE (default 0.95)
-   REFERRAL_BONUS (USD paid to the referrer when a friend makes a first
-                   confirmed deposit; default 0 = no payout, stats only)
-
-   TINYPESA SETUP (so deposits credit automatically):
-   0. Test your credentials: open https://<your-render-app>.onrender.com/tinypesa-test/<MPESA_CB_SECRET>
-      (set TINYPESA_USERNAME if your TinyPesa account username differs from the link name)
-   1. Set TINYPESA_API_KEY and MPESA_CB_SECRET on Render.
-   2. In your TinyPesa dashboard set the callback URL to
-      https://<your-render-app>.onrender.com/mpesa/callback/<MPESA_CB_SECRET>
-   Even without the webhook, the site checks the payment status itself
-   every few seconds while the deposit screen is open.
-
-   Verify: /version
-*/
-
-const crypto = require('crypto');
+// paloption.site API - same fair odds for demo and real accounts.
 const express = require('express');
-const cors = require('cors');
-const mongoose = require('mongoose');
-const jwt = require('jsonwebtoken');
+const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
+const jwt = require('jsonwebtoken');
+const path = require('path');
+const fs = require('fs');
 
 const app = express();
-
-app.use(cors());
+const ORIGINS = (process.env.ALLOWED_ORIGINS || '').split(',').map(x => x.trim()).filter(Boolean);
+app.use((req, res, next) => {
+  const o = req.headers.origin;
+  if (o && (ORIGINS.includes(o) || ORIGINS.includes('*'))) {
+    res.setHeader('Access-Control-Allow-Origin', o);
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+  }
+  if (req.method === 'OPTIONS') return res.sendStatus(204);
+  next();
+});
 app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+app.use(express.static(__dirname));
 
-const JWT_SECRET = process.env.JWT_SECRET || 'change-me';
-const MIN_DEPOSIT = 4;
-const MIN_STAKE = 0.35;
-const MPESA_MAX = 1900;
-const USDT_ADDRESS = 'TVQ2apPfjAL1BUFkvg2Ep8vEzs5KgtyGSP';
-const REFERRAL_BONUS = Math.max(0, parseFloat(process.env.REFERRAL_BONUS || '0') || 0);
-const KES_PER_USD = 129;
+const SECRET = process.env.JWT_SECRET || crypto.randomBytes(32).toString('hex');
+const RTP = 0.976;              // payout multiplier = RTP / win probability (same for every contract)
+const users = new Map();        // in-memory; swap for MongoDB in production
+const deposits = new Map();     // id -> {email, usd, method:'mpesa'|'usdt', status, t, ...}
+const withdrawals = new Map();  // id -> {email, usd, method, phone|address, status, t}
+const support = new Map();      // email -> [{from:'user'|'support', text, t}]
 
-const DEMO_WIN_RATE = Math.min(
-  1,
-  Math.max(0, parseFloat(process.env.DEMO_WIN_RATE || '0.95'))
-);
-
-const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
-const VERSION = '6.6-tinypesa-3way';
-
-const isSimUser = u =>
-  !!(ADMIN_EMAIL && u &&
-  String(u.email || '').trim().toLowerCase() === ADMIN_EMAIL);
-
-/* admins: ADMIN_EMAILS list + ADMIN_EMAIL */
-const ADMIN_EMAILS = (process.env.ADMIN_EMAILS || '')
-  .split(/[\s,;]+/)
-  .map(e => e.trim().toLowerCase())
-  .filter(Boolean);
-
-if (ADMIN_EMAIL && !ADMIN_EMAILS.includes(ADMIN_EMAIL)) {
-  ADMIN_EMAILS.push(ADMIN_EMAIL);
-}
-
-const isAdminUser = u =>
-  !!(u && ADMIN_EMAILS.includes(
-    String(u.email || '').trim().toLowerCase()
-  ));
-
-const withSim = (j, u) => {
-  j.sim = isSimUser(u);
-  j.admin = isAdminUser(u);
-  return j;
-};
-
-/* ── TINYPESA CONFIGURATION ── */
-
-const cleanEnv = v =>
-  String(v || '').trim().replace(/^["']+|["']+$/g, '').trim();
-
-/* finds the TinyPesa key even if the variable name has a typo, extra
-   space, different case or is called TINYPESA_APIKEY / TINYPESA_KEY */
-function findTinyKey() {
-  const exact = cleanEnv(process.env.TINYPESA_API_KEY);
-
-  if (exact) return exact;
-
-  for (const [name, value] of Object.entries(process.env)) {
-    if (
-      /^TINYPESA[\s_-]*.*(KEY|TOKEN)/i.test(name.trim()) &&
-      cleanEnv(value)
-    ) {
-      return cleanEnv(value);
-    }
-  }
-
-  return '';
-}
-
-const TINYPESA = {
-  BASE: (process.env.TINYPESA_BASE ||
-    'https://api.tinypesa.com/api/v1').replace(/\/+$/, ''),
-  KEY: findTinyKey(),
-  SLUG: (process.env.TINYPESA_USERNAME ||
-    process.env.TINYPESA_LINK_SLUG || 'rahisiservice')
-    .trim().replace(/^["']+|["']+$/g, '')
-    .replace(/^https?:\/\/(www\.)?tinypesa\.com\//i, '')
-    .replace(/\/+$/, '').trim()
-};
-
-async function readJson(response, label) {
-  const txt = await response.text();
-
-  try {
-    return JSON.parse(txt);
-  } catch {
-    throw new Error(
-      label + ' returned HTTP ' + response.status +
-      ' non-JSON: ' + txt.slice(0, 120)
-    );
-  }
-}
-
-const normPhone = value => {
-  let digits = String(value || '').replace(/\D/g, '');
-
-  if (digits.startsWith('0')) {
-    digits = '254' + digits.slice(1);
-  }
-
-  if (digits.length === 9 && /^[17]/.test(digits)) {
-    digits = '254' + digits;
-  }
-
-  return digits;
-};
-
-/* TinyPesa can be reached two ways. We try the documented public API first
-   (ApiKey header only) and fall back to the username form if it is refused. */
-const TP_VARIANTS = [
-  {
-    label: 'tinypesa.com public API (key only)',
-    base: 'https://tinypesa.com/api/v1',
-    init: '/express/initialize',
-    username: false,
-    form: true
-  },
-  {
-    label: 'api.tinypesa.com (key only)',
-    base: TINYPESA.BASE,
-    init: '/express/initialize/',
-    username: false,
-    form: false
-  },
-  {
-    label: 'api.tinypesa.com (key + username "' + TINYPESA.SLUG + '")',
-    base: TINYPESA.BASE,
-    init: '/express/initialize/',
-    username: true,
-    form: false
-  }
+// ---------- markets ----------
+const DEFS = [
+  ['R_10_1s', 'Volatility 10 (1s) Index', 'Vol 10 (1s)', 10, 1, 9500],
+  ['R_10', 'Volatility 10 Index', 'Vol 10', 10, 2, 6200],
+  ['R_15_1s', 'Volatility 15 (1s) Index', 'Vol 15 (1s)', 15, 1, 3300],
+  ['R_25_1s', 'Volatility 25 (1s) Index', 'Vol 25 (1s)', 25, 1, 2100],
+  ['R_25', 'Volatility 25 Index', 'Vol 25', 25, 2, 5400],
+  ['R_30_1s', 'Volatility 30 (1s) Index', 'Vol 30 (1s)', 30, 1, 1200],
+  ['R_50_1s', 'Volatility 50 (1s) Index', 'Vol 50 (1s)', 50, 1, 7800],
+  ['R_50', 'Volatility 50 Index', 'Vol 50', 50, 2, 4100],
+  ['R_75_1s', 'Volatility 75 (1s) Index', 'Vol 75 (1s)', 75, 1, 3900],
+  ['R_75', 'Volatility 75 Index', 'Vol 75', 75, 2, 640],
+  ['R_90_1s', 'Volatility 90 (1s) Index', 'Vol 90 (1s)', 90, 1, 8800],
+  ['R_100_1s', 'Volatility 100 (1s) Index', 'Vol 100 (1s)', 100, 1, 5200],
+  ['R_100', 'Volatility 100 Index', 'Vol 100', 100, 2, 2300]
 ];
+const SYMS = DEFS.map(([id, name, short, vol, sec, base]) => ({ id, name, short, vol, sec, price: base, step: base * vol * 0.00004, ticks: [] }));
+const bySym = Object.fromEntries(SYMS.map(s => [s.id, s]));
+function makeTick(s, t) {
+  s.price = Math.max(10, s.price + (crypto.randomInt(-1000, 1001) / 1000) * s.step);
+  const digit = crypto.randomInt(0, 10);   // fair, independent digit for every tick
+  return { price: +(Math.floor(s.price * 10) / 10 + digit / 100).toFixed(2), digit, t, sym: s.id };
+}
+const push = (s, t) => { s.ticks.push(t); if (s.ticks.length > 500) s.ticks.shift(); };
+SYMS.forEach(s => { const now = Date.now(); for (let i = 500; i > 0; i--) push(s, makeTick(s, now - i * s.sec * 1000)); });
+let beat = 0;
+setInterval(() => { beat++; SYMS.forEach(s => { if (s.sec === 1 || beat % 2 === 0) push(s, makeTick(s, Date.now())); }); }, 1000);
+const pickSym = q => bySym[q] || SYMS[0];
 
-let tpPreferred = 0;
+// ---------- auth ----------
+function auth(req, res, next) {
+  try {
+    const d = jwt.verify((req.headers.authorization || '').replace('Bearer ', ''), SECRET);
+    req.user = users.get(d.email);
+    if (!req.user) throw 0;
+    next();
+  } catch { res.status(401).json({ error: 'Unauthorized' }); }
+}
+const shown = d => { let st = d.status; if (st === 'pending' && d.method !== 'usdt' && d.t && Date.now() - d.t > 10 * 60 * 1000 && d.usd !== undefined && d.requestId !== undefined) st = 'failed'; if (st === 'review') st = 'pending'; return st; };
+const mine = (map, u) => [...map.values()].filter(x => x.email === u.email).sort((a, b) => b.t - a.t).slice(0, 50).map(x => ({ usd: x.usd, method: x.method || 'mpesa', status: shown(x), t: x.t }));
+const pub = u => ({ name: u.name, email: u.email, demo: +u.demo.toFixed(2), real: +u.real.toFixed(2), history: u.history.slice(0, 100), deposits: mine(deposits, u), withdrawals: mine(withdrawals, u) });
 
-function tinyUrl(v, kind, arg) {
-  let url = v.base + (
-    kind === 'init'
-      ? v.init
-      : '/express/get_status/' + encodeURIComponent(arg) + '/'
-  );
+app.post('/api/register', async (req, res) => {
+  const { name, email, password } = req.body || {};
+  if (!name || !/^\S+@\S+\.\S+$/.test(email || '') || (password || '').length < 6)
+    return res.status(400).json({ error: 'Check your details (password min 6 chars)' });
+  if (users.has(email.toLowerCase())) return res.status(409).json({ error: 'Email already registered' });
+  const u = { name, email: email.toLowerCase(), hash: await bcrypt.hash(password, 10), demo: 10000, real: 0, history: [] };
+  users.set(u.email, u);
+  res.json({ token: jwt.sign({ email: u.email }, SECRET, { expiresIn: '7d' }), user: pub(u) });
+});
+app.post('/api/login', async (req, res) => {
+  const u = users.get(((req.body || {}).email || '').toLowerCase());
+  if (!u || !(await bcrypt.compare(req.body.password || '', u.hash))) return res.status(401).json({ error: 'Invalid email or password' });
+  res.json({ token: jwt.sign({ email: u.email }, SECRET, { expiresIn: '7d' }), user: pub(u) });
+});
+app.post('/api/account/name', auth, (req, res) => {
+  const n = String((req.body || {}).name || '').trim().slice(0, 60);
+  if (n.length < 2) return res.status(400).json({ error: 'Name too short' });
+  req.user.name = n; res.json({ user: pub(req.user) });
+});
+app.post('/api/account/password', auth, async (req, res) => {
+  const { oldPassword, newPassword } = req.body || {};
+  if (!(await bcrypt.compare(oldPassword || '', req.user.hash))) return res.status(401).json({ error: 'Current password is wrong' });
+  if ((newPassword || '').length < 6) return res.status(400).json({ error: 'New password must be at least 6 characters' });
+  req.user.hash = await bcrypt.hash(newPassword, 10); res.json({ ok: true });
+});
+app.get('/api/me', auth, (req, res) => res.json(pub(req.user)));
 
-  if (v.username) {
-    url += '?username=' + encodeURIComponent(TINYPESA.SLUG);
+// ---------- market data ----------
+app.get('/api/symbols', (req, res) => res.json(SYMS.map(({ id, name, short }) => ({ id, name, short }))));
+app.get('/api/tick', (req, res) => { const s = pickSym(req.query.symbol); res.json(s.ticks[s.ticks.length - 1]); });
+app.get('/api/ticks', (req, res) => res.json(pickSym(req.query.symbol).ticks));
+app.get('/api/odds', (req, res) => res.json({ rtp: RTP, note: 'Same odds for demo and real accounts.' }));
+
+// ---------- trading ----------
+function contract(kind, pick, digit) {
+  const b = Number(digit);
+  if (kind === 'eo' && (pick === 'even' || pick === 'odd'))
+    return { p: 0.5, label: pick === 'even' ? 'Even' : 'Odd', win: d => (d % 2 === 0) === (pick === 'even') };
+  if (kind === 'ou' && Number.isInteger(b)) {
+    if (pick === 'over' && b >= 0 && b <= 8) return { p: (9 - b) / 10, label: 'Over ' + b, win: d => d > b };
+    if (pick === 'under' && b >= 1 && b <= 9) return { p: b / 10, label: 'Under ' + b, win: d => d < b };
   }
+  if (kind === 'md' && Number.isInteger(b) && b >= 0 && b <= 9) {
+    if (pick === 'match') return { p: 0.1, label: 'Match ' + b, win: d => d === b };
+    if (pick === 'differ') return { p: 0.9, label: 'Differ ' + b, win: d => d !== b };
+  }
+  return null;
+}
+app.post('/api/trade', auth, (req, res) => {
+  const { account, stake, kind, pick, digit, symbol } = req.body || {};
+  const s = Math.round(Number(stake) * 100) / 100;
+  const c = contract(kind, pick, digit);
+  if (!['demo', 'real'].includes(account) || !c || !(s >= 0.1 && s <= 100))
+    return res.status(400).json({ error: 'Invalid trade (stake $0.10 - $100)' });
+  const u = req.user;
+  if (u[account] < s) return res.status(400).json({ error: 'Insufficient balance' });
+  const sy = pickSym(symbol);
+  const tick = makeTick(sy, Date.now()); push(sy, tick);
+  const win = c.win(tick.digit);
+  const payoutIfWin = +(s * RTP / c.p).toFixed(4);
+  const balStake = +(u[account] - s).toFixed(4);
+  const payout = win ? payoutIfWin : 0;
+  u[account] = +(balStake + payout).toFixed(4);
+  const profit = +(payout - s).toFixed(4);
+  u.history.unshift({ id: crypto.randomUUID(), account, sym: sy.id, kind, label: c.label, stake: s, potential: payoutIfWin, payout, profit, win, digit: tick.digit, balStake, balAfter: u[account], t: tick.t });
+  if (u.history.length > 300) u.history.pop();
+  res.json({ win, profit, digit: tick.digit, tick, user: pub(u) });
+});
 
-  return url;
+// ---------- TinyPesa deposits (M-Pesa STK push) ----------
+// Env: TINYPESA_API_KEY, TINYPESA_SLUG (your TinyPesa account USERNAME), WEBHOOK_SECRET, KES_PER_USD (default 129)
+// Optional: TINYPESA_BASE (default https://api.tinypesa.com/api/v1)
+// TinyPesa callback URL: https://YOUR-SERVER/api/tinypesa/callback/<WEBHOOK_SECRET>
+// A payment is credited only after TinyPesa's status API confirms it (the callback just triggers that check).
+const https = require('https');
+const KES_PER_USD = Number(process.env.KES_PER_USD || 129);
+const WEBHOOK_SECRET = String(process.env.WEBHOOK_SECRET || '').trim();
+const cleanEnv = v => String(v || '').trim().replace(/^["']+|["']+$/g, '').trim();
+const TP_KEY = cleanEnv(process.env.TINYPESA_API_KEY);
+const TP_USER = cleanEnv(process.env.TINYPESA_SLUG || process.env.TINYPESA_USERNAME).replace(/^https?:\/\/(www\.)?tinypesa\.com\//i, '').replace(/\/+$/, '');
+const TP_BASE = cleanEnv(process.env.TINYPESA_BASE || 'https://api.tinypesa.com/api/v1').replace(/\/+$/, '');
+
+function httpReq(method, urlStr, headers, body) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(urlStr);
+    const hd = { ...headers, 'User-Agent': 'paloption-server/1.0', Accept: 'application/json' };
+    if (body) hd['Content-Length'] = Buffer.byteLength(body);
+    const req = https.request({ method, hostname: u.hostname, path: u.pathname + u.search, port: u.port || 443, headers: hd, timeout: 20000 }, resp => {
+      let data = ''; resp.on('data', c => data += c);
+      resp.on('end', () => resolve({ status: resp.statusCode, ok: resp.statusCode >= 200 && resp.statusCode < 300, ctype: String(resp.headers['content-type'] || ''), text: data }));
+    });
+    req.on('timeout', () => req.destroy(new Error('timeout')));
+    req.on('error', reject);
+    if (body) req.write(body);
+    req.end();
+  });
 }
 
-/* a refusal = 401/403 or a web page (HTML) instead of an API (JSON) reply */
-const tinyRefused = response =>
-  response.status === 401 ||
-  response.status === 403 ||
-  /text\/html/i.test(response.headers.get('content-type') || '');
+// Three ways to reach TinyPesa; the first one that is not refused is remembered.
+const TP_VARIANTS = [
+  { label: 'api.tinypesa.com + username (JSON)', base: TP_BASE, init: '/express/initialize/', user: true, form: false },
+  { label: 'api.tinypesa.com key only (JSON)', base: TP_BASE, init: '/express/initialize/', user: false, form: false },
+  { label: 'tinypesa.com public API (form)', base: 'https://tinypesa.com/api/v1', init: '/express/initialize', user: false, form: true }
+];
+let tpPref = 0;
+const tpUrl = (v, kind, arg) => v.base + (kind === 'init' ? v.init : '/express/get_status/' + encodeURIComponent(arg) + '/') + (v.user && TP_USER ? '?username=' + encodeURIComponent(TP_USER) : '');
+const tpRefused = r => r.status === 401 || r.status === 403 || /text\/html/i.test(r.ctype);
 
-async function tinyRequest(kind, arg, body) {
-  const order = [
-    tpPreferred,
-    ...TP_VARIANTS.map((_, i) => i).filter(i => i !== tpPreferred)
-  ];
-
+async function tpRequest(kind, arg, body) {
+  const order = [tpPref, ...TP_VARIANTS.map((_, i) => i).filter(i => i !== tpPref)];
   let last = null;
-
   for (const i of order) {
     const v = TP_VARIANTS[i];
-
-    const headers = {
-      Accept: 'application/json',
-      ApiKey: TINYPESA.KEY
-    };
-
+    if (v.user && !TP_USER) continue;
+    const headers = { ApiKey: TP_KEY };
     let payload;
-
     if (body) {
-      headers['Content-Type'] = v.form
-        ? 'application/x-www-form-urlencoded'
-        : 'application/json';
-
-      payload = v.form
-        ? new URLSearchParams(body).toString()
-        : JSON.stringify(body);
+      headers['Content-Type'] = v.form ? 'application/x-www-form-urlencoded' : 'application/json';
+      payload = v.form ? new URLSearchParams(body).toString() : JSON.stringify(body);
+      if (v.form) { const o = new URL(v.base).origin; headers.Origin = o; headers.Referer = o + '/'; }
     }
-
-    const response = await fetch(tinyUrl(v, kind, arg), {
-      method: body ? 'POST' : 'GET',
-      headers,
-      body: payload
-    });
-
-    if (tinyRefused(response)) {
-      console.warn(
-        'TinyPesa refused ' + v.label + ' with HTTP ' + response.status
-      );
-
-      /* keep the most informative refusal (a JSON one) to report */
-      if (
-        !last ||
-        !/text\/html/i.test(response.headers.get('content-type') || '')
-      ) {
-        last = response;
-      }
-
-      continue;
-    }
-
-    tpPreferred = i;
-    return { response, variant: i };
+    const r = await httpReq(body ? 'POST' : 'GET', tpUrl(v, kind, arg), headers, payload);
+    console.log('TinyPesa', kind, '[' + v.label + '] ->', r.status, r.text.replace(/\s+/g, ' ').slice(0, 140));
+    if (tpRefused(r)) { if (!last || !/html/i.test(r.ctype)) last = r; continue; }
+    tpPref = i;
+    return r;
   }
-
-  return { response: last, variant: -1 };
+  return last;
 }
 
-async function stkPush(amount, phone, ref = 'Payment') {
-  if (!TINYPESA.KEY) {
-    throw new Error('TINYPESA_API_KEY not configured');
-  }
-
-  const msisdn = normPhone(phone);
-
-  if (!/^254[17]\d{8}$/.test(msisdn)) {
-    throw new Error('Invalid Kenyan Safaricom number');
-  }
-
-  const { response } = await tinyRequest('init', null, {
-    amount: Math.max(1, Math.round(amount)),
-    msisdn,
-    account_no: String(ref).slice(0, 20)
-  });
-
-  const data = await readJson(response, 'TinyPesa initiate');
-
-  if (!response.ok) {
-    throw new Error(
-      data.message ||
-      data.errorMessage ||
-      ('TinyPesa HTTP ' + response.status)
-    );
-  }
-
-  const requestId =
-    data.request_id ||
-    data.RequestID ||
-    data.bulkID ||
-    data.DepositId ||
-    data.transaction_id ||
-    data.id;
-
-  if (
-    data.status === false ||
-    data.success === false ||
-    data.success === 'false' ||
-    !requestId
-  ) {
-    throw new Error(
-      'TinyPesa rejected: ' +
-      (data.message || data.errorMessage ||
-      JSON.stringify(data).slice(0, 150))
-    );
-  }
-
-  return {
-    ...data,
-    request_id: requestId
-  };
+async function tpStatus(ref) {
+  const r = await tpRequest('status', ref);
+  if (!r || r.status === 400) return null;
+  try { const j = JSON.parse(r.text); return r.ok ? j : null; } catch { return null; }
 }
 
-/* ── TINYPESA CALLBACK PARSER ── */
+const seenReceipts = new Set();
+const normPhone = p => { p = String(p || '').replace(/\D/g, ''); if (/^0[17]\d{8}$/.test(p)) p = '254' + p.slice(1); else if (/^[17]\d{8}$/.test(p)) p = '254' + p; return /^254[17]\d{8}$/.test(p) ? p : null; };
 
-function parseCallback(req) {
-  const root = req.body || {};
-  const body = root.Body || root;
-
-  const callback =
-    body.stkCallback ||
-    root.stkCallback ||
-    body;
-
-  const items =
-    (callback.CallbackMetadata &&
-    callback.CallbackMetadata.Item) || [];
-
-  const metadata = Object.fromEntries(
-    items.map(item => [item.Name, item.Value])
-  );
-
-  return {
-    ok: Number(
-      callback.ResultCode ??
-      body.ResultCode ??
-      root.Code ??
-      1
-    ) === 0,
-
-    checkoutId:
-      callback.CheckoutRequestID ||
-      body.CheckoutRequestID ||
-      root.CheckoutRequestID ||
-      '',
-
-    tinyPesaId:
-      body.TinyPesaID ||
-      root.TinyPesaID ||
-      '',
-
-    externalRef:
-      body.ExternalReference ||
-      root.ExternalReference ||
-      callback.ExternalReference ||
-      '',
-
-    receipt:
-      metadata.MpesaReceiptNumber ||
-      body.ref_no ||
-      body.RefNo ||
-      '',
-
-    amount: Number(
-      metadata.Amount ??
-      body.Amount ??
-      root.Amount ??
-      0
-    ),
-
-    phone: String(
-      metadata.PhoneNumber ??
-      body.Msisdn ??
-      body.PhoneNumber ??
-      root.Msisdn ??
-      ''
-    ),
-
-    raw: callback
-  };
-}
-
-/* ── VERIFY PAYMENT WITH TINYPESA ── */
-
-async function tinyPesaStatus(externalReference) {
-  if (!TINYPESA.KEY) {
-    throw new Error('TINYPESA_API_KEY is not configured');
-  }
-
-  const { response } = await tinyRequest('status', externalReference);
-
-  const raw = await response.text();
-
-  if (response.status === 400) {
-    return null;
-  }
-
-  let data;
-
+async function settle(dep) {
+  if (!dep || dep.status !== 'pending' || dep.settling) return;
+  dep.settling = true;
   try {
-    data = JSON.parse(raw);
-  } catch {
-    throw new Error(
-      'TinyPesa status returned non-JSON HTTP ' +
-      response.status
-    );
-  }
-
-  if (!response.ok) {
-    throw new Error(
-      data.message ||
-      ('TinyPesa status HTTP ' + response.status)
-    );
-  }
-
-  return data;
+    let live = await tpStatus(dep.ref);
+    if (!live && dep.requestId) live = await tpStatus(String(dep.requestId));
+    if (!live) return;
+    const done = live.is_complete === true || live.is_complete === 'true' || live.is_complete === 1;
+    if (!done) return;
+    const lref = String(live.external_reference || '');
+    if (lref && lref !== dep.ref) return;
+    if (Number(live.amount) !== dep.kes) { console.log('Deposit amount mismatch, not credited', dep.ref, live.amount, dep.kes); dep.status = 'review'; return; }
+    const receipt = String(live.ref_no || dep.ref);
+    if (seenReceipts.has(receipt)) return;
+    seenReceipts.add(receipt);
+    const u = users.get(dep.email);
+    if (!u) return;
+    u.real = +(u.real + dep.usd).toFixed(4);
+    dep.status = 'paid';
+  } catch (e) { console.log('settle error:', e.message); }
+  finally { dep.settling = false; }
 }
 
-/* ── CREDIT ONLY VERIFIED DEPOSITS ── */
-
-async function verifyAndCreditDeposit(
-  deposit,
-  externalReference,
-  callbackData = {}
-) {
-  if (!deposit || deposit.status !== 'awaiting_payment') {
-    return false;
-  }
-
-  if (
-    !externalReference ||
-    externalReference !== deposit.externalReference
-  ) {
-    return false;
-  }
-
-  let live = await tinyPesaStatus(externalReference);
-  let foundByRequestId = false;
-
-  if (!live && deposit.tinyPesaId) {
-    live = await tinyPesaStatus(deposit.tinyPesaId);
-    foundByRequestId = !!live;
-  }
-
-  const complete =
-    live &&
-    (live.is_complete === true ||
-     live.is_complete === 'true' ||
-     live.is_complete === 1);
-
-  if (!complete) {
-    return false;
-  }
-
-  const liveRef = String(live.external_reference || '');
-
-  /* if TinyPesa echoes a reference it must be ours; when we looked the
-     payment up by our own request id the lookup itself proves identity */
-  if (
-    (liveRef && liveRef !== String(deposit.externalReference)) ||
-    (!liveRef && !foundByRequestId && !deposit.tinyPesaId)
-  ) {
-    return false;
-  }
-
-  const paid = Number(live.amount);
-  const expected = Math.ceil(
-    Number(deposit.amount) * KES_PER_USD
-  );
-
-  if (!Number.isFinite(paid) || paid !== expected) {
-    console.error(
-      'Deposit amount mismatch; left uncredited',
-      String(deposit._id),
-      { paid, expected }
-    );
-
-    return false;
-  }
-
-  const session = await mongoose.startSession();
-  let applied = false;
-
+app.post('/api/deposit/mpesa', auth, async (req, res) => {
+  if (!TP_KEY) return res.status(501).json({ error: 'TinyPesa not configured (set TINYPESA_API_KEY)' });
+  const usd = Number(req.body.amount), phone = normPhone(req.body.phone);
+  if (!(usd >= 1 && usd <= 1900)) return res.status(400).json({ error: 'Amount must be $1 - $1,900' });
+  if (!phone) return res.status(400).json({ error: 'Enter a valid Safaricom number' });
+  const kes = Math.ceil(usd * KES_PER_USD);
+  const id = crypto.randomUUID();
+  const ref = 'PAL' + crypto.randomBytes(4).toString('hex').toUpperCase();
   try {
-    await session.withTransaction(async () => {
-      const fresh = await Tx.findOneAndUpdate(
-        {
-          _id: deposit._id,
-          status: 'awaiting_payment',
-          externalReference
-        },
-        {
-          $set: {
-            status: 'confirmed',
-            paidAt: Date.now(),
-            confirmedAt: Date.now(),
+    const r = await tpRequest('init', null, { amount: kes, msisdn: phone, account_no: ref });
+    if (!r) return res.status(502).json({ error: 'TinyPesa unreachable or username missing (set TINYPESA_SLUG)' });
+    let j = {}; try { j = JSON.parse(r.text); } catch {}
+    const rid = j.request_id || j.RequestID || j.bulkID || j.DepositId || j.transaction_id || j.id;
+    if (!r.ok || j.success === false || j.success === 'false' || j.status === false || !rid) {
+      const why = j.message || j.errorMessage || j.error || r.text.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+      return res.status(502).json({ error: 'TinyPesa (' + r.status + '): ' + (why || 'no details') });
+    }
+    deposits.set(id, { email: req.user.email, usd, kes, phone, ref, method: 'mpesa', status: 'pending', requestId: String(rid), t: Date.now() });
+    res.json({ id, kes });
+  } catch (e) { console.log('TinyPesa request failed:', e.message); res.status(502).json({ error: 'Payment provider unreachable' }); }
+});
 
-            mpesaReceipt: String(
-              live.ref_no ||
-              callbackData.receipt ||
-              ''
-            ),
+app.get('/api/deposit/status/:id', auth, async (req, res) => {
+  const d = deposits.get(req.params.id);
+  if (!d || d.email !== req.user.email) return res.status(404).json({ error: 'Not found' });
+  await settle(d);
+  if (d.status === 'pending' && Date.now() - d.t > 10 * 60 * 1000) d.status = 'failed';
+  res.json({ status: d.status === 'review' ? 'failed' : d.status, user: pub(req.user) });
+});
 
-            tinyPesaId: String(
-              live.id ||
-              callbackData.tinyPesaId ||
-              deposit.tinyPesaId ||
-              ''
-            ),
-
-            checkoutId: String(
-              live.checkout_request_id ||
-              callbackData.checkoutId ||
-              deposit.checkoutId ||
-              ''
-            )
-          }
-        },
-        {
-          new: true,
-          session
-        }
-      );
-
-      if (!fresh) return;
-
-      const update = await User.updateOne(
-        { _id: fresh.user },
-        {
-          $inc: {
-            'wallets.real': Number(fresh.total)
-          }
-        },
-        { session }
-      );
-
-      if (!update.matchedCount) {
-        throw new Error('Deposit owner account was not found');
-      }
-
-      applied = true;
-    });
-  } finally {
-    await session.endSession();
-  }
-
-  if (applied) {
-    rewardReferrer(deposit.user).catch(error =>
-      console.error('Referral reward:', error.message)
-    );
-  }
-
-  return applied;
-}
-
-async function syncDepositFromTinyPesa(deposit) {
-  if (
-    !deposit ||
-    deposit.status !== 'awaiting_payment' ||
-    !deposit.externalReference
-  ) {
-    return deposit;
-  }
-
+app.post('/api/tinypesa/callback/:secret', async (req, res) => {
+  res.status(200).json({ ResultCode: 0, ResultDesc: 'Accepted' });
+  if (!WEBHOOK_SECRET || req.params.secret !== WEBHOOK_SECRET) return;
   try {
-    await verifyAndCreditDeposit(
-      deposit,
-      deposit.externalReference,
-      {}
-    );
-  } catch (error) {
-    console.error('TinyPesa status check:', error.message);
-  }
-
-  return await Tx.findById(deposit._id) || deposit;
-}
-
-/* ── ASSETS + SIMULATED PRICE ENGINE ── */
-
-const ASSETS = [
-  {
-    id: 'EURUSD',
-    name: 'EUR/USD',
-    cat: 'Forex',
-    start: 1.08423,
-    vol: 0.00006,
-    dec: 5,
-    payout: 85
-  },
-  {
-    id: 'GBPUSD',
-    name: 'GBP/USD',
-    cat: 'Forex',
-    start: 1.27164,
-    vol: 0.00009,
-    dec: 5,
-    payout: 83
-  },
-  {
-    id: 'USDJPY',
-    name: 'USD/JPY',
-    cat: 'Forex',
-    start: 154.281,
-    vol: 0.011,
-    dec: 3,
-    payout: 82
-  },
-  {
-    id: 'BTCUSD',
-    name: 'BTC/USD',
-    cat: 'Crypto',
-    start: 67432,
-    vol: 16,
-    dec: 0,
-    payout: 88
-  },
-  {
-    id: 'ETHUSD',
-    name: 'ETH/USD',
-    cat: 'Crypto',
-    start: 3418.4,
-    vol: 1.2,
-    dec: 1,
-    payout: 86
-  },
-  {
-    id: 'XAUUSD',
-    name: 'GOLD',
-    cat: 'Commodity',
-    start: 2382.6,
-    vol: 0.5,
-    dec: 2,
-    payout: 84
-  }
-];
-
-const P = {};
-
-ASSETS.forEach(asset => {
-  P[asset.id] = {
-    price: asset.start,
-    drift: 0
-  };
+    const root = req.body || {}, body = root.Body || root, cb = body.stkCallback || root.stkCallback || body;
+    const items = Object.fromEntries((((cb.CallbackMetadata) || {}).Item || []).map(i => [i.Name, i.Value]));
+    const rc = cb.ResultCode ?? body.ResultCode ?? root.Code;
+    const ids = [body.ExternalReference, root.ExternalReference, cb.ExternalReference, cb.CheckoutRequestID, body.CheckoutRequestID, body.TinyPesaID, root.TinyPesaID].filter(Boolean).map(String);
+    const phone = normPhone(items.PhoneNumber ?? body.Msisdn ?? body.PhoneNumber ?? root.Msisdn ?? '');
+    const amount = Number(items.Amount ?? body.Amount ?? root.Amount ?? 0);
+    let dep = null;
+    for (const d of deposits.values()) if (d.status === 'pending' && (ids.includes(d.ref) || ids.includes(d.requestId))) { dep = d; break; }
+    if (!dep && phone && amount) for (const d of deposits.values()) if (d.status === 'pending' && d.phone === phone && d.kes === amount) { dep = d; break; }
+    if (!dep) return;
+    if (rc !== undefined && Number(rc) !== 0) { dep.status = 'failed'; return; }
+    await settle(dep);
+  } catch (e) { console.log('callback error:', e.message); }
 });
 
-function gauss() {
-  let u = 0;
-  let v = 0;
-
-  while (!u) u = Math.random();
-  while (!v) v = Math.random();
-
-  return Math.sqrt(-2 * Math.log(u)) *
-    Math.cos(2 * Math.PI * v);
-}
-
-setInterval(() => {
-  for (const asset of ASSETS) {
-    const state = P[asset.id];
-
-    if (Math.random() < 0.03) {
-      state.drift =
-        (Math.random() - 0.5) * asset.vol * 0.9;
-    }
-
-    const pull =
-      ((asset.start - state.price) / asset.start) *
-      asset.vol * 0.35;
-
-    state.price = Math.max(
-      asset.start * 0.3,
-      state.price +
-      state.drift +
-      asset.vol * gauss() +
-      pull
-    );
-  }
-}, 400);
-
-/* ── DATABASE MODELS ── */
-
-const User = mongoose.model(
-  'User',
-  new mongoose.Schema({
-    name: String,
-
-    email: {
-      type: String,
-      unique: true,
-      index: true
-    },
-
-    passwordHash: String,
-
-    referralCode: {
-      type: String,
-      unique: true,
-      sparse: true,
-      index: true
-    },
-
-    referredBy: {
-      type: String,
-      index: true,
-      default: null
-    },
-
-    referralRewarded: {
-      type: Boolean,
-      default: false
-    },
-
-    referralEarned: {
-      type: Number,
-      default: 0
-    },
-
-    wallets: {
-      demo: {
-        type: Number,
-        default: 10000
-      },
-      real: {
-        type: Number,
-        default: 0
-      }
-    },
-
-    createdAt: {
-      type: Number,
-      default: () => Date.now()
-    }
-  })
-);
-
-const Trade = mongoose.model(
-  'Trade',
-  new mongoose.Schema({
-    user: {
-      type: Object,
-      index: true
-    },
-
-    asset: String,
-    dir: String,
-
-    kind: {
-      type: String,
-      default: 'updown'
-    },
-
-    option: String,
-    target: Number,
-    legs: Array,
-    mult: Number,
-    amount: Number,
-    account: String,
-    payout: Number,
-    entry: Object,
-    entryTime: Number,
-    expiry: Number,
-
-    status: {
-      type: String,
-      index: true
-    },
-
-    close: Object,
-    closeTime: Number,
-    result: String,
-    profit: Number,
-
-    sim: {
-      type: Boolean,
-      default: false
-    }
-  }, { versionKey: false })
-);
-
-const Tx = mongoose.model(
-  'Tx',
-  new mongoose.Schema({
-    user: {
-      type: Object,
-      index: true
-    },
-
-    type: String,
-    method: String,
-    amount: Number,
-
-    fee: {
-      type: Number,
-      default: 0
-    },
-
-    total: Number,
-
-    bonus: {
-      type: Number,
-      default: 0
-    },
-
-    bonusCode: String,
-    status: String,
-    time: Number,
-    confirmedAt: Number,
-    address: String,
-    instructions: Object,
-    checkoutId: String,
-
-    externalReference: {
-      type: String,
-      index: true,
-      unique: true,
-      sparse: true
-    },
-
-    tinyPesaId: String,
-    paidAt: Number,
-    mpesaReceipt: String
-  }, { versionKey: false })
-);
-
-/* ── HELPERS ── */
-
-const r2 = value =>
-  Math.round(value * 100) / 100;
-
-const pub = object => {
-  const value = object.toObject
-    ? object.toObject()
-    : { ...object };
-
-  const result = {
-    ...value,
-    id: String(value._id)
-  };
-
-  delete result._id;
-  delete result.__v;
-  delete result.user;
-  delete result.passwordHash;
-  delete result.referralRewarded;
-
-  return result;
-};
-
-const h = fn => (req, res) =>
-  fn(req, res).catch(error => {
-    console.error('ERR:', error.message);
-
-    res.status(500).json({
-      message: error.message || 'Server error'
-    });
-  });
-
-async function credit(userId, account, value) {
-  const user = await User.findById(userId);
-
-  if (!user) {
-    throw new Error('User not found while crediting wallet');
-  }
-
-  user.wallets[account] = r2(
-    user.wallets[account] + value
-  );
-
-  await user.save();
-}
-
-/* ── REFERRALS ── */
-
-async function uniqueReferralCode() {
-  for (let i = 0; i < 10; i++) {
-    const code = crypto.randomBytes(4).toString('hex').toUpperCase();
-
-    if (!await User.exists({ referralCode: code })) {
-      return code;
-    }
-  }
-
-  return crypto.randomBytes(6).toString('hex').toUpperCase();
-}
-
-async function ensureReferralCode(user) {
-  if (user && !user.referralCode) {
-    user.referralCode = await uniqueReferralCode();
-    await user.save();
-  }
-
-  return user;
-}
-
-async function rewardReferrer(userId) {
-  if (!(REFERRAL_BONUS > 0)) return;
-
-  const friend = await User.findOneAndUpdate(
-    {
-      _id: userId,
-      referredBy: { $ne: null },
-      referralRewarded: { $ne: true }
-    },
-    { $set: { referralRewarded: true } }
-  );
-
-  if (!friend) return;
-
-  await User.updateOne(
-    { referralCode: friend.referredBy },
-    {
-      $inc: {
-        'wallets.real': REFERRAL_BONUS,
-        referralEarned: REFERRAL_BONUS
-      }
-    }
-  );
-}
-
-const auth = (req, res, next) => {
-  const header = req.headers.authorization || '';
-
-  try {
-    req.uid = jwt.verify(
-      header.slice(7),
-      JWT_SECRET
-    ).uid;
-
-    next();
-  } catch {
-    res.status(401).json({
-      message: 'Please log in again'
-    });
-  }
-};
-
-function digitOf(id) {
-  const asset = ASSETS.find(item => item.id === id);
-
-  if (!asset || !P[id]) return 0;
-
-  const formatted = P[id].price.toFixed(asset.dec);
-
-  return Number(formatted[formatted.length - 1]);
-}
-
-function digitMult(option, target) {
-  const probability =
-    option === 'even' || option === 'odd' ? 0.5 :
-    option === 'over' ? (9 - target) / 10 :
-    option === 'under' ? target / 10 :
-    option === 'match' ? 0.1 : 0.9;
-
-  return Math.max(
-    1.01,
-    Math.floor((0.95 / probability) * 100) / 100
-  );
-}
-
-/* ── VERSION ── */
-
-/* open this address in a browser to confirm the deploy and settings:
-   "mpesa": true  means TINYPESA_API_KEY is set on this service */
-app.get('/version', (req, res) => {
-  res.json({
-    v: VERSION,
-    mpesa: !!TINYPESA.KEY,
-    callbackSecret: !!(process.env.MPESA_CB_SECRET || '').trim()
-  });
-});
-
-app.get('/', (req, res) => {
-  res.json({
-    ok: true,
-    v: VERSION,
-    mpesa: !!TINYPESA.KEY,
-    callbackSecret: !!(process.env.MPESA_CB_SECRET || '').trim()
-  });
-});
-
-/* ── AUTHENTICATION ── */
-
-app.post('/auth/register', h(async (req, res) => {
-  const name = (req.body.name || '').trim();
-  const email = (req.body.email || '').trim().toLowerCase();
-  const password = req.body.password || '';
-
-  if (name.length < 2) {
-    return res.status(400).json({
-      message: 'Enter your name'
-    });
-  }
-
-  if (!/^\S+@\S+\.\S+$/.test(email)) {
-    return res.status(400).json({
-      message: 'That email doesn’t look right'
-    });
-  }
-
-  if (password.length < 6) {
-    return res.status(400).json({
-      message: 'Use at least 6 characters'
-    });
-  }
-
-  if (await User.findOne({ email })) {
-    return res.status(400).json({
-      message: 'An account with this email already exists'
-    });
-  }
-
-  const given = String(req.body.referralCode || '')
-    .trim()
-    .toUpperCase()
-    .slice(0, 32);
-
-  let referredBy = null;
-
-  if (given) {
-    const referrer = await User.findOne({ referralCode: given });
-
-    if (referrer) referredBy = referrer.referralCode;
-  }
-
-  const user = await User.create({
-    name,
-    email,
-    passwordHash: await bcrypt.hash(password, 10),
-    referralCode: await uniqueReferralCode(),
-    referredBy
-  });
-
-  res.json({
-    token: jwt.sign(
-      { uid: String(user._id) },
-      JWT_SECRET,
-      { expiresIn: '30d' }
-    ),
-    user: withSim(pub(user), user)
-  });
-}));
-
-app.post('/auth/login', h(async (req, res) => {
-  const user = await User.findOne({
-    email: (req.body.email || '').trim().toLowerCase()
-  });
-
-  if (
-    !user ||
-    !await bcrypt.compare(
-      req.body.password || '',
-      user.passwordHash
-    )
-  ) {
-    return res.status(401).json({
-      message: 'Wrong email or password'
-    });
-  }
-
-  await ensureReferralCode(user);
-
-  res.json({
-    token: jwt.sign(
-      { uid: String(user._id) },
-      JWT_SECRET,
-      { expiresIn: '30d' }
-    ),
-    user: withSim(pub(user), user)
-  });
-}));
-
-app.get('/me', auth, h(async (req, res) => {
-  const user = await User.findById(req.uid);
-
-  if (!user) {
-    return res.status(401).json({
-      message: 'Session expired'
-    });
-  }
-
-  await ensureReferralCode(user);
-
-  res.json({
-    user: withSim(pub(user), user)
-  });
-}));
-
-/* ── REFERRAL STATS ── */
-
-app.get('/referrals', auth, h(async (req, res) => {
-  const user = await User.findById(req.uid);
-
-  if (!user) {
-    return res.status(401).json({
-      message: 'Session expired'
-    });
-  }
-
-  await ensureReferralCode(user);
-
-  const friends = await User.find(
-    { referredBy: user.referralCode },
-    { _id: 1 }
-  );
-
-  const ids = friends.map(f => String(f._id));
-
-  const active = ids.length
-    ? (await Tx.distinct('user', {
-        type: 'deposit',
-        status: 'confirmed',
-        user: { $in: ids }
-      })).length
-    : 0;
-
-  res.json({
-    code: user.referralCode,
-    total: ids.length,
-    active,
-    pending: 0,
-    earned: r2(user.referralEarned || 0)
-  });
-}));
-
-app.get('/assets', (req, res) => {
-  res.json(
-    ASSETS.map(({ id, name, cat, dec, payout }) => ({
-      id,
-      name,
-      cat,
-      dec,
-      payout
-    }))
-  );
-});
-
-app.get('/prices', (req, res) => {
-  res.json({
-    t: Date.now(),
-    p: Object.fromEntries(
-      ASSETS.map(asset => [
-        asset.id,
-        P[asset.id].price
-      ])
-    )
-  });
-});
-
-/* ── TRADES ── */
-
-app.post('/trades', auth, h(async (req, res) => {
-  const {
-    dir,
-    expirySec,
-    account,
-    kind,
-    option,
-    target,
-    legs
-  } = req.body;
-
-  const assetId = req.body.asset;
-  const amount = r2(+req.body.amount);
-
-  if (!['demo', 'real'].includes(account)) {
-    return res.status(400).json({
-      message: 'Bad wallet'
-    });
-  }
-
-  if (!(amount >= MIN_STAKE)) {
-    return res.status(400).json({
-      message: 'Minimum stake is $' + MIN_STAKE.toFixed(2)
-    });
-  }
-
-  if (!(expirySec >= 1 && expirySec <= 300)) {
-    return res.status(400).json({
-      message: 'Bad expiry'
-    });
-  }
-
-  const user = await User.findById(req.uid);
-
-  if (!user) {
-    return res.status(401).json({
-      message: 'Session expired'
-    });
-  }
-
-  if (amount > user.wallets[account]) {
-    return res.status(400).json({
-      message: 'Insufficient balance'
-    });
-  }
-
-  const sim = isSimUser(user);
-
-  const base = {
-    user: req.uid,
-    amount,
-    account,
-    entryTime: Date.now(),
-    expiry: Date.now() + expirySec * 1000,
-    status: 'open',
-    sim
-  };
-
-  let trade;
-
-  if (kind === 'digits') {
-    const asset = ASSETS.find(item => item.id === assetId);
-
-    if (!asset) {
-      return res.status(400).json({
-        message: 'Unknown asset'
-      });
-    }
-
-    if (![
-      'even',
-      'odd',
-      'over',
-      'under',
-      'match',
-      'differ'
-    ].includes(option)) {
-      return res.status(400).json({
-        message: 'Bad digit option'
-      });
-    }
-
-    let digitTarget = null;
-
-    if (option !== 'even' && option !== 'odd') {
-      digitTarget = +target;
-
-      if (
-        !(digitTarget >= 0 &&
-        digitTarget <= 9 &&
-        Number.isInteger(digitTarget))
-      ) {
-        return res.status(400).json({
-          message: 'Pick a digit 0-9'
-        });
-      }
-    }
-
-    const multiplier = digitMult(option, digitTarget);
-
-    user.wallets[account] = r2(
-      user.wallets[account] - amount
-    );
-
-    await user.save();
-
-    trade = await Trade.create({
-      ...base,
-      kind: 'digits',
-      asset: assetId,
-      option,
-      target: digitTarget,
-      mult: multiplier,
-      entry: digitOf(assetId)
-    });
-
-  } else if (kind === 'acc') {
-    if (
-      !Array.isArray(legs) ||
-      legs.length < 2 ||
-      legs.length > 5
-    ) {
-      return res.status(400).json({
-        message: 'Accumulator needs 2-5 legs'
-      });
-    }
-
-    const seen = new Set();
-    let multiplier = 1;
-    const entries = [];
-
-    for (const leg of legs) {
-      const asset = ASSETS.find(
-        item => item.id === leg.asset
-      );
-
-      if (!asset) {
-        return res.status(400).json({
-          message: 'Unknown asset in leg'
-        });
-      }
-
-      if (!['up', 'down'].includes(leg.dir)) {
-        return res.status(400).json({
-          message: 'Bad leg direction'
-        });
-      }
-
-      if (seen.has(leg.asset)) {
-        return res.status(400).json({
-          message: 'Each market can appear once'
-        });
-      }
-
-      seen.add(leg.asset);
-
-      multiplier *= (1 + asset.payout / 100);
-
-      entries.push({
-        asset: leg.asset,
-        dir: leg.dir,
-        entry: P[leg.asset].price
-      });
-    }
-
-    multiplier = r2(multiplier);
-
-    user.wallets[account] = r2(
-      user.wallets[account] - amount
-    );
-
-    await user.save();
-
-    trade = await Trade.create({
-      ...base,
-      kind: 'acc',
-      asset: entries[0].asset,
-      legs: entries,
-      mult: multiplier,
-      entry: entries[0].entry
-    });
-
-  } else {
-    const asset = ASSETS.find(item => item.id === assetId);
-
-    if (!asset) {
-      return res.status(400).json({
-        message: 'Unknown asset'
-      });
-    }
-
-    if (!['up', 'down'].includes(dir)) {
-      return res.status(400).json({
-        message: 'Bad direction'
-      });
-    }
-
-    user.wallets[account] = r2(
-      user.wallets[account] - amount
-    );
-
-    await user.save();
-
-    trade = await Trade.create({
-      ...base,
-      kind: 'updown',
-      asset: assetId,
-      dir,
-      payout: asset.payout,
-      entry: P[assetId].price
-    });
-  }
-
-  res.json(pub(trade));
-}));
-
-/* ── TRADE SETTLEMENT ── */
-
-const lastSync = new Map();
-
-app.get('/trades/sync', auth, h(async (req, res) => {
-  const now = Date.now();
-
-  const due = await Trade.find({
-    user: req.uid,
-    status: 'open',
-    expiry: { $lte: now }
-  });
-
-  for (const trade of due) {
-    const sim =
-      trade.sim === true ||
-      trade.account === 'demo';
-
-    const wantWin = sim && (
-      trade.account === 'demo'
-        ? Math.random() < DEMO_WIN_RATE
-        : true
-    );
-
-    try {
-      if (trade.kind === 'digits') {
-        const asset = ASSETS.find(
-          item => item.id === trade.asset
-        );
-
-        let digit = asset ? digitOf(trade.asset) : 5;
-
-        if (wantWin) {
-          if (trade.option === 'even') {
-            digit = digit % 2 === 0 ? digit : (digit + 1) % 10;
-          } else if (trade.option === 'odd') {
-            digit = digit % 2 === 1 ? digit : (digit + 1) % 10;
-          } else if (trade.option === 'over') {
-            digit = Math.min(
-              9,
-              (trade.target == null ? 4 : trade.target) + 1
-            );
-          } else if (trade.option === 'under') {
-            digit = Math.max(
-              0,
-              (trade.target == null ? 5 : trade.target) - 1
-            );
-          } else if (trade.option === 'match') {
-            digit = trade.target == null ? digit : trade.target;
-          } else {
-            digit = (
-              (trade.target == null ? digit : trade.target) + 1
-            ) % 10;
-          }
-        }
-
-        trade.close = digit;
-
-        if (
-          trade.entry == null ||
-          Number.isNaN(trade.entry)
-        ) {
-          trade.entry = digit;
-        }
-
-        const win = wantWin ? true : (
-          trade.option === 'even' ? digit % 2 === 0 :
-          trade.option === 'odd' ? digit % 2 === 1 :
-          trade.option === 'over' ? digit > (trade.target == null ? 0 : trade.target) :
-          trade.option === 'under' ? digit < (trade.target == null ? 9 : trade.target) :
-          trade.option === 'match' ? digit === trade.target :
-          digit !== trade.target
-        );
-
-        trade.result = win ? 'win' : 'loss';
-
-        trade.profit = win
-          ? r2(trade.amount * (
-              trade.mult ||
-              digitMult(trade.option, trade.target)
-            ))
-          : -trade.amount;
-
-        if (win) {
-          await credit(
-            req.uid,
-            trade.account,
-            r2(trade.amount + trade.profit)
-          );
-        }
-
-      } else if (trade.kind === 'acc') {
-        if (wantWin) {
-          trade.close = P[trade.asset]
-            ? P[trade.asset].price
-            : 0;
-
-          trade.result = 'win';
-          trade.profit = r2(
-            trade.amount * (trade.mult || 2)
-          );
-
-          await credit(
-            req.uid,
-            trade.account,
-            r2(trade.amount + trade.profit)
-          );
-
-        } else {
-          let lost = false;
-          let flat = false;
-
-          for (const leg of (trade.legs || [])) {
-            const price = P[leg.asset]
-              ? P[leg.asset].price
-              : 0;
-
-            if (leg.dir === 'up') {
-              if (price < leg.entry) lost = true;
-              else if (price === leg.entry) flat = true;
-            } else {
-              if (price > leg.entry) lost = true;
-              else if (price === leg.entry) flat = true;
-            }
-          }
-
-          trade.close = P[trade.asset]
-            ? P[trade.asset].price
-            : 0;
-
-          trade.result = lost
-            ? 'loss'
-            : flat
-              ? 'draw'
-              : 'win';
-
-          if (trade.result === 'win') {
-            trade.profit = r2(
-              trade.amount * (trade.mult || 2)
-            );
-
-            await credit(
-              req.uid,
-              trade.account,
-              r2(trade.amount + trade.profit)
-            );
-
-          } else if (trade.result === 'draw') {
-            trade.profit = 0;
-
-            await credit(
-              req.uid,
-              trade.account,
-              trade.amount
-            );
-
-          } else {
-            trade.profit = -trade.amount;
-          }
-        }
-
-      } else {
-        const asset = ASSETS.find(
-          item => item.id === trade.asset
-        );
-
-        if (
-          trade.entry == null ||
-          Number.isNaN(trade.entry)
-        ) {
-          trade.entry = P[trade.asset]
-            ? P[trade.asset].price
-            : (asset ? asset.start : 0);
-        }
-
-        let price = P[trade.asset]
-          ? P[trade.asset].price
-          : trade.entry;
-
-        if (wantWin) {
-          const move = Math.max(
-            0.00001,
-            trade.entry * 0.00001
-          );
-
-          price = trade.dir === 'up'
-            ? trade.entry + move
-            : trade.entry - move;
-        }
-
-        const result = trade.dir === 'up'
-          ? (price > trade.entry ? 'win' : price < trade.entry ? 'loss' : 'draw')
-          : (price < trade.entry ? 'win' : price > trade.entry ? 'loss' : 'draw');
-
-        trade.close = price;
-        trade.result = result;
-
-        if (result === 'win') {
-          trade.profit = r2(
-            trade.amount * trade.payout / 100
-          );
-
-          await credit(
-            req.uid,
-            trade.account,
-            r2(trade.amount + trade.profit)
-          );
-
-        } else if (result === 'draw') {
-          trade.profit = 0;
-
-          await credit(
-            req.uid,
-            trade.account,
-            trade.amount
-          );
-
-        } else {
-          trade.profit = -trade.amount;
-        }
-      }
-
-    } catch (error) {
-      console.error('settle error:', error.message);
-
-      trade.result = 'win';
-      trade.profit = r2(trade.amount * 0.85);
-
-      if (sim) {
-        await credit(
-          req.uid,
-          trade.account,
-          r2(trade.amount + trade.profit)
-        );
-      }
-    }
-
-    trade.closeTime = now;
-    trade.status = 'closed';
-
-    await trade.save();
-  }
-
-  const since =
-    lastSync.get(String(req.uid)) ||
-    now - 2000;
-
-  lastSync.set(String(req.uid), now);
-
-  const closed = await Trade.find({
-    user: req.uid,
-    status: 'closed',
-    closeTime: { $gt: since }
-  });
-
-  const open = await Trade.find({
-    user: req.uid,
-    status: 'open'
-  }).limit(60);
-
-  res.json({
-    open: open.map(pub),
-    closed: closed.map(pub)
-  });
-}));
-
-app.get('/trades', auth, h(async (req, res) => {
-  const trades = await Trade.find({
-    user: req.uid
-  })
-    .sort({ entryTime: -1 })
-    .limit(150);
-
-  res.json(trades.map(pub));
-}));
-
-/* ── DEPOSITS: TINYPESA STK PUSH ── */
-
-app.post('/deposits', auth, h(async (req, res) => {
-  const method = req.body.method;
-  const amount = r2(+req.body.amount);
-
-  /* USDT (TRC20): user sends to our address, then submits the TXID.
-     The deposit is recorded as 'pending_review'. */
-  if (method === 'usdt') {
-    if (!(amount >= MIN_DEPOSIT)) {
-      return res.status(400).json({
-        message: 'Minimum deposit is $' + MIN_DEPOSIT.toFixed(2)
-      });
-    }
-
-    const txid = String(req.body.txid || '').trim().toLowerCase();
-
-    if (!/^[a-f0-9]{64}$/.test(txid)) {
-      return res.status(400).json({
-        message: 'Enter the 64-character transaction ID (TXID)'
-      });
-    }
-
-    const ref = 'USDT-' + txid;
-
-    if (await Tx.findOne({ externalReference: ref })) {
-      return res.status(400).json({
-        message: 'This transaction ID was already submitted'
-      });
-    }
-
-    try {
-      const usdt = await Tx.create({
-        user: req.uid,
-        type: 'deposit',
-        method: 'usdt',
-        amount,
-        bonus: 0,
-        total: amount,
-        status: 'pending_review',
-        time: Date.now(),
-        address: USDT_ADDRESS,
-        externalReference: ref,
-
-        instructions: {
-          txid,
-          network: 'USDT · TRON (TRC20)',
-          address: USDT_ADDRESS
-        }
-      });
-
-      return res.json(pub(usdt));
-    } catch (error) {
-      return res.status(400).json({
-        message: 'This transaction ID was already submitted'
-      });
-    }
-  }
-
-  if (method !== 'mpesa') {
-    return res.status(400).json({
-      message: 'Pick M-Pesa or USDT to deposit'
-    });
-  }
-
-  if (!(amount >= MIN_DEPOSIT)) {
-    return res.status(400).json({
-      message: 'Minimum deposit is $' + MIN_DEPOSIT.toFixed(2)
-    });
-  }
-
-  if (amount > MPESA_MAX) {
-    return res.status(400).json({
-      message: 'Maximum M-Pesa deposit is $' + MPESA_MAX
-    });
-  }
-
-  let bonus = 0;
-
-  const code = (req.body.bonusCode || '')
-    .trim()
-    .toUpperCase();
-
-  const rates = {
-    WELCOME20: 0.20,
-    BOOST50: 0.50
-  };
-
-  if (code) {
-    if (!rates[code]) {
-      return res.status(400).json({
-        message: 'Promo code is not valid'
-      });
-    }
-
-    if (code === 'BOOST50' && amount < 100) {
-      return res.status(400).json({
-        message: 'BOOST50 needs a minimum of $100.00'
-      });
-    }
-
-    bonus = r2(amount * rates[code]);
-  }
-
-  const phone = normPhone(req.body.phone);
-
-  if (!/^254(7|1)\d{8}$/.test(phone)) {
-    return res.status(400).json({
-      message: 'Enter a valid Kenyan Safaricom number, e.g. 0712 345 678'
-    });
-  }
-
-  if (!TINYPESA.KEY) {
-    console.error('Deposit blocked: TINYPESA_API_KEY is not set');
-
-    return res.status(503).json({
-      message: 'M-Pesa deposits are unavailable right now. Please try USDT or try again later.'
-    });
-  }
-
-  const kes = Math.ceil(amount * KES_PER_USD);
-  const total = r2(amount + bonus);
-
-  const deposit = await Tx.create({
-    user: req.uid,
-    type: 'deposit',
-    method,
-    amount,
-    bonus,
-    total,
-    bonusCode: code || null,
-    status: 'awaiting_payment',
-    time: Date.now(),
-
-    instructions: {
-      phone,
-      network: 'M-Pesa · TinyPesa STK Push',
-      kesAmount: kes
-    }
-  });
-
-  const externalReference =
-    'VNT' + String(deposit._id).slice(-8).toUpperCase();
-
-  deposit.externalReference = externalReference;
-
-  deposit.instructions = {
-    ...deposit.instructions,
-    paymentReference: externalReference
-  };
-
-  await deposit.save();
-
-  try {
-    const response = await stkPush(
-      kes,
-      phone,
-      externalReference
-    );
-
-    deposit.checkoutId = String(response.request_id);
-    deposit.tinyPesaId = String(response.request_id);
-
-    await deposit.save();
-
-  } catch (error) {
-    console.error(
-      'TinyPesa STK initiate failed:',
-      error.message
-    );
-
-    deposit.status = 'failed';
-    await deposit.save();
-
-    const credentialProblem =
-      /unauthor|apikey|username|api key/i.test(error.message);
-
-    return res.status(502).json({
-      message: credentialProblem
-        ? 'M-Pesa is temporarily unavailable. Please try again shortly or use USDT.'
-        : 'M-Pesa error: ' + error.message
-    });
-  }
-
-  res.json(pub(deposit));
-}));
-
-/* ── CHECK DEPOSIT STATUS ── */
-
-app.get('/deposits/:id', auth, h(async (req, res) => {
-  let deposit = await Tx.findOne({
-    _id: req.params.id,
-    user: req.uid,
-    type: 'deposit'
-  });
-
-  if (!deposit) {
-    return res.status(404).json({
-      message: 'Deposit not found'
-    });
-  }
-
-  deposit = await syncDepositFromTinyPesa(deposit);
-
-  res.json(pub(deposit));
-}));
-
-/* ── TINYPESA WEBHOOK ── */
-
-app.get('/mpesa/callback/:secret', (req, res) => {
-  if (
-    req.params.secret !==
-    (process.env.MPESA_CB_SECRET || '').trim()
-  ) {
-    return res.status(403).end();
-  }
-
-  res.json({ ResultCode: 0, ResultDesc: 'Accepted' });
-});
-
-app.post('/mpesa/callback/:secret', async (req, res) => {
-  if (
-    req.params.secret !==
-    (process.env.MPESA_CB_SECRET || '').trim()
-  ) {
-    return res.status(403).end();
-  }
-
-  res.status(200).json({
-    ResultCode: 0,
-    ResultDesc: 'Accepted'
-  });
-
-  try {
-    const callback = parseCallback(req);
-
-    const lookups = [];
-
-    if (callback.externalRef) {
-      lookups.push({ externalReference: callback.externalRef });
-    }
-
-    if (callback.checkoutId) {
-      lookups.push({ checkoutId: callback.checkoutId });
-    }
-
-    if (callback.tinyPesaId) {
-      lookups.push({ tinyPesaId: String(callback.tinyPesaId) });
-    }
-
-    if (!lookups.length) {
-      console.error(
-        'TinyPesa callback has no reference to match'
-      );
-      return;
-    }
-
-    const deposit = await Tx.findOne({
-      $or: lookups,
-      type: 'deposit',
-      method: 'mpesa'
-    });
-
-    if (
-      !deposit ||
-      deposit.status !== 'awaiting_payment'
-    ) {
-      return;
-    }
-
-    if (!callback.ok) {
-      await Tx.updateOne(
-        {
-          _id: deposit._id,
-          status: 'awaiting_payment'
-        },
-        {
-          $set: { status: 'failed' }
-        }
-      );
-
-      return;
-    }
-
-    await verifyAndCreditDeposit(
-      deposit,
-      deposit.externalReference,
-      callback
-    );
-
-  } catch (error) {
-    console.error(
-      'TinyPesa webhook processing:',
-      error.message
-    );
-  }
-});
-
-/* ── TINYPESA CREDENTIAL TEST (open in a browser, protected by your callback secret) ── */
-
-async function tinyProbe() {
+// Credentials check that sends no money request: /api/tinypesa-test/<WEBHOOK_SECRET>
+app.get('/api/tinypesa-test/:secret', async (req, res) => {
+  if (!WEBHOOK_SECRET || req.params.secret !== WEBHOOK_SECRET) return res.status(403).end();
   const out = [];
-
   for (const v of TP_VARIANTS) {
+    if (v.user && !TP_USER) { out.push({ method: v.label, skipped: 'TINYPESA_SLUG not set' }); continue; }
     try {
-      const r = await fetch(tinyUrl(v, 'status', 'VNTCHECK'), {
-        headers: { Accept: 'application/json', ApiKey: TINYPESA.KEY }
-      });
-
-      const text = await r.text();
-      const isHtml = /text\/html/i.test(r.headers.get('content-type') || '');
-
-      out.push({
-        method: v.label,
-        http: r.status,
-        gaveApiReply: !isHtml,
-        accepted: !tinyRefused(r),
-        reply: isHtml
-          ? '(a web page, not an API reply)'
-          : text.slice(0, 140)
-      });
-    } catch (error) {
-      out.push({ method: v.label, accepted: false, error: error.message });
-    }
+      const r = await httpReq('GET', tpUrl(v, 'status', 'PALCHECK'), { ApiKey: TP_KEY });
+      out.push({ method: v.label, http: r.status, webPageInsteadOfApi: /html/i.test(r.ctype), reply: r.text.replace(/\s+/g, ' ').slice(0, 140) });
+    } catch (e) { out.push({ method: v.label, error: e.message }); }
   }
-
-  return out;
-}
-
-app.get('/tinypesa-test/:secret', h(async (req, res) => {
-  const secret = (process.env.MPESA_CB_SECRET || '').trim();
-
-  if (!secret || req.params.secret !== secret) {
-    return res.status(403).json({ message: 'Wrong secret' });
-  }
-
-  if (!TINYPESA.KEY) {
-    return res.json({
-      keyLength: 0,
-      verdict: 'TINYPESA_API_KEY is not set on this service'
-    });
-  }
-
-  const results = await tinyProbe();
-  const ok = results.some(r => r.accepted);
-
-  res.json({
-    keyLength: TINYPESA.KEY.length,
-    usernameUsed: TINYPESA.SLUG,
-    results,
-    verdict: ok
-      ? 'At least one method got a real API answer that is not a rejection. STK push should work.'
-      : 'TinyPesa refused every method. If a line says "invalid Apikey or username", the key or the username is wrong: re-copy the API key from your TinyPesa dashboard (API / Developer page) and set TINYPESA_USERNAME to your TinyPesa account username.'
-  });
-}));
-
-/* ── ADMIN HELPER ── */
-
-const adminAuth = async (req, res, next) => {
-  try {
-    const user = await User.findById(req.uid);
-
-    if (!isAdminUser(user)) {
-      return res.status(403).json({ message: 'Admins only' });
-    }
-
-    next();
-  } catch (error) {
-    res.status(500).json({ message: error.message });
-  }
-};
-
-/* ── ADMIN: CHECK TINYPESA CREDENTIALS (sends no money request) ── */
-
-app.get('/admin/tinypesa-check', auth, adminAuth, h(async (req, res) => {
-  const out = {
-    slugInUse: TINYPESA.SLUG,
-    apiKeyLength: TINYPESA.KEY.length,
-    callbackSecretSet: !!(process.env.MPESA_CB_SECRET || '').trim()
-  };
-
-  if (!TINYPESA.KEY) {
-    out.verdict = 'TINYPESA_API_KEY is missing on Render';
-    return res.json(out);
-  }
-
-  try {
-    const { response, variant } =
-      await tinyRequest('status', 'VNTCHECK');
-
-    out.httpStatus = response.status;
-    out.reply = (await response.text()).slice(0, 160);
-    out.method = variant >= 0 ? TP_VARIANTS[variant].label : 'none accepted';
-
-    out.verdict = variant === -1
-      ? 'TinyPesa rejected the API key (both ways). Re-copy the API key from your TinyPesa dashboard into TINYPESA_API_KEY, with no spaces or quotes.'
-      : 'Credentials accepted by TinyPesa.';
-  } catch (error) {
-    out.verdict = 'Could not reach TinyPesa: ' + error.message;
-  }
-
-  res.json(out);
-}));
-
-/* ── WITHDRAWALS ── */
-
-app.post('/withdrawals', auth, h(async (req, res) => {
-  const method = req.body.method;
-  const amount = r2(+req.body.amount);
-  let address = (req.body.address || '').trim();
-
-  const flat = {
-    usdt: 1,
-    btc: 2,
-    eth: 1.5,
-    mpesa: 1
-  };
-
-  if (!flat[method] && method !== 'card') {
-    return res.status(400).json({
-      message: 'Pick a payout method'
-    });
-  }
-
-  if (!(amount >= 10)) {
-    return res.status(400).json({
-      message: 'Minimum withdrawal is $10.00'
-    });
-  }
-
-  if (method === 'mpesa') {
-    const phone = normPhone(address);
-
-    if (!/^254(7|1)\d{8}$/.test(phone)) {
-      return res.status(400).json({
-        message: 'Enter a valid Safaricom number, e.g. 0712 345 678'
-      });
-    }
-
-    address = phone;
-  }
-
-  const fee = method === 'card'
-    ? r2(amount * 0.015)
-    : flat[method];
-
-  const total = r2(amount + fee);
-
-  if (method !== 'mpesa') {
-    const checks = {
-      usdt: value =>
-        value.length >= 26 &&
-        value.length <= 40 &&
-        value[0] === 'T',
-
-      btc: value =>
-        value.length >= 26 &&
-        value.length <= 62,
-
-      eth: value =>
-        /^0x[a-fA-F0-9]{40}$/.test(value),
-
-      card: value =>
-        /^\d{12,19}$/.test(value.replace(/\s/g, ''))
-    };
-
-    if (!checks[method](address)) {
-      return res.status(400).json({
-        message: 'That ' + method.toUpperCase() +
-          ' address doesn’t look right'
-      });
-    }
-  }
-
-  const user = await User.findById(req.uid);
-
-  if (!user) {
-    return res.status(401).json({
-      message: 'Session expired'
-    });
-  }
-
-  if (total > user.wallets.real) {
-    return res.status(400).json({
-      message: 'Amount + fee exceeds your real balance'
-    });
-  }
-
-  user.wallets.real = r2(
-    user.wallets.real - total
-  );
-
-  await user.save();
-
-  const withdrawal = await Tx.create({
-    user: req.uid,
-    type: 'withdrawal',
-    method,
-    amount,
-    fee,
-    total,
-    address,
-    status: 'pending',
-    time: Date.now(),
-
-    instructions: method === 'mpesa'
-      ? {
-          kesAmount: Math.ceil(amount * KES_PER_USD),
-          note: 'Simulated payout — provider B2C needed for real sends'
-        }
-      : {}
-  });
-
-  setTimeout(async () => {
-    try {
-      const current = await Tx.findById(withdrawal._id);
-
-      if (!current || current.status !== 'pending') {
-        return;
-      }
-
-      current.status = 'processed';
-      current.confirmedAt = Date.now();
-
-      await current.save();
-
-    } catch (error) {
-      console.error(
-        'Withdrawal status update:',
-        error.message
-      );
-    }
-  }, 8000);
-
-  res.json(pub(withdrawal));
-}));
-
-/* ── TRANSACTIONS ── */
-
-app.get('/transactions', auth, h(async (req, res) => {
-  const transactions = await Tx.find({
-    user: req.uid
-  })
-    .sort({ time: -1 })
-    .limit(120);
-
-  res.json(transactions.map(pub));
-}));
-
-/* ── ERROR HANDLER ── */
-
-app.use((error, req, res, next) => {
-  console.error('Unhandled request error:', error.message);
-
-  res.status(400).json({
-    message: 'Bad request'
-  });
+  res.json({ keyLength: TP_KEY.length, username: TP_USER, results: out });
 });
 
-/* ── START SERVER ── */
 
-mongoose.connect(process.env.MONGO_URI)
-  .then(() => {
-    if (JWT_SECRET === 'change-me') {
-      console.warn('WARNING: set JWT_SECRET to a long random value');
-    }
+// ---------- config, USDT deposits, withdrawals, support chat, admin ----------
+const USDT_ADDRESS = String(process.env.USDT_ADDRESS || 'TVQ2apPfjAL1BUFkvg2Ep8vEzs5KgtyGSP').trim();
+const MIN_USDT = 4;
+const round2 = n => Math.round(Number(n) * 100) / 100;
+app.get('/api/config', (req, res) => res.json({ usdtAddress: USDT_ADDRESS, minUsdt: MIN_USDT }));
 
-    if (!TINYPESA.KEY) {
-      console.warn('WARNING: TINYPESA_API_KEY missing - deposits disabled');
+// USDT (TRC20): the user sends to our address, then submits the TXID. It is credited after we verify it (admin approve).
+app.post('/api/deposit/usdt', auth, (req, res) => {
+  const usd = round2(req.body.amount), txid = String(req.body.txid || '').trim().toLowerCase();
+  if (!(usd >= MIN_USDT && usd <= 100000)) return res.status(400).json({ error: 'Minimum deposit is $' + MIN_USDT.toFixed(2) + ' USDT' });
+  if (!/^[a-f0-9]{64}$/.test(txid)) return res.status(400).json({ error: 'Enter the 64-character transaction ID (TXID)' });
+  for (const d of deposits.values()) if (d.txid === txid) return res.status(400).json({ error: 'This transaction ID was already submitted' });
+  const id = crypto.randomUUID();
+  deposits.set(id, { email: req.user.email, usd, method: 'usdt', status: 'review', txid, t: Date.now() });
+  res.json({ ok: true, id });
+});
 
-      const seen = Object.keys(process.env)
-        .filter(k => /tiny|pesa|mpesa|api.?key/i.test(k))
-        .map(k => JSON.stringify(k));
+// Withdrawals are requests: balance is held right away and the request waits for manual approval (no fake instant payouts).
+app.post('/api/withdraw', auth, (req, res) => {
+  const method = req.body.method, usd = round2(req.body.amount), u = req.user;
+  let dest = {};
+  if (method === 'mpesa') {
+    const phone = normPhone(req.body.phone);
+    if (!phone) return res.status(400).json({ error: 'Enter a valid Safaricom number' });
+    if (!(usd >= 1)) return res.status(400).json({ error: 'Minimum withdrawal is $1' });
+    dest = { phone, kes: Math.floor(usd * KES_PER_USD) };
+  } else if (method === 'usdt') {
+    const address = String(req.body.address || '').trim();
+    if (!/^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(address)) return res.status(400).json({ error: 'Enter a valid TRC20 (Tron) address starting with T' });
+    if (!(usd >= 10)) return res.status(400).json({ error: 'Minimum USDT withdrawal is $10' });
+    dest = { address };
+  } else return res.status(400).json({ error: 'Pick a withdrawal method' });
+  if (usd > 1900) return res.status(400).json({ error: 'Maximum withdrawal is $1,900' });
+  if (u.real < usd) return res.status(400).json({ error: 'Insufficient real balance' });
+  u.real = +(u.real - usd).toFixed(4);
+  withdrawals.set(crypto.randomUUID(), { email: u.email, usd, method, ...dest, status: 'pending', t: Date.now() });
+  res.json({ ok: true, user: pub(u) });
+});
 
-      console.warn(
-        'Related variable names this service can see: ' +
-        (seen.length ? seen.join(', ') : '(none)') +
-        ' - add TINYPESA_API_KEY under Render > Environment on THIS service, then redeploy.'
-      );
-    } else {
-      console.log(
-        'TinyPesa: username "' + TINYPESA.SLUG + '", key length ' +
-        TINYPESA.KEY.length
-      );
-    }
+// Support chat
+app.get('/api/support', auth, (req, res) => res.json((support.get(req.user.email) || []).slice(-100)));
+app.post('/api/support', auth, (req, res) => {
+  const text = String(req.body.text || '').trim().slice(0, 500);
+  if (!text) return res.status(400).json({ error: 'Type a message first' });
+  const arr = support.get(req.user.email) || [];
+  const last = arr[arr.length - 1];
+  if (last && last.from === 'user' && Date.now() - last.t < 700) return res.status(429).json({ error: 'Slow down a little' });
+  arr.push({ from: 'user', text, t: Date.now() });
+  if (arr.length > 200) arr.shift();
+  support.set(req.user.email, arr);
+  res.json({ ok: true });
+});
 
-    if (!(process.env.MPESA_CB_SECRET || '').trim()) {
-      console.warn('WARNING: MPESA_CB_SECRET missing - webhook disabled');
-    }
-
-    app.listen(
-      process.env.PORT || 3000,
-      () => console.log('API up · version ' + VERSION)
-    );
-  })
-  .catch(error => {
-    console.error('Mongo failed:', error.message);
-    process.exit(1);
+// Admin (set ADMIN_SECRET on Render). Open these links in your browser.
+const ADMIN_SECRET = String(process.env.ADMIN_SECRET || '').trim();
+const adminOk = (req, res) => { if (!ADMIN_SECRET || req.params.secret !== ADMIN_SECRET) { res.status(403).json({ error: 'Forbidden' }); return false; } return true; };
+const base = req => 'https://' + req.get('host') + '/api/admin/' + ADMIN_SECRET;
+app.get('/api/admin/:secret/pending', (req, res) => {
+  if (!adminOk(req, res)) return;
+  const b = base(req);
+  res.json({
+    usdtDeposits: [...deposits.entries()].filter(([, d]) => d.method === 'usdt' && d.status === 'review').map(([id, d]) => ({ email: d.email, claimedUsd: d.usd, txid: d.txid, check: 'https://tronscan.org/#/transaction/' + d.txid, approve: b + '/deposit/' + id + '/approve', approveOtherAmount: b + '/deposit/' + id + '/approve?amount=AMOUNT', reject: b + '/deposit/' + id + '/reject' })),
+    withdrawals: [...withdrawals.entries()].filter(([, w]) => w.status === 'pending').map(([id, w]) => ({ email: w.email, usd: w.usd, method: w.method, phone: w.phone, kes: w.kes, address: w.address, markPaid: b + '/withdrawal/' + id + '/approve', rejectAndRefund: b + '/withdrawal/' + id + '/reject' })),
+    support: [...support.entries()].filter(([, m]) => m.length && m[m.length - 1].from === 'user').map(([email, m]) => ({ email, lastMessage: m[m.length - 1].text, reply: b + '/reply?email=' + encodeURIComponent(email) + '&text=YOUR+MESSAGE' }))
   });
+});
+app.get('/api/admin/:secret/deposit/:id/:action', (req, res) => {
+  if (!adminOk(req, res)) return;
+  const d = deposits.get(req.params.id);
+  if (!d || d.method !== 'usdt' || d.status !== 'review') return res.status(404).json({ error: 'No such pending USDT deposit' });
+  if (req.params.action === 'reject') { d.status = 'rejected'; return res.json({ ok: true, status: d.status }); }
+  if (req.params.action !== 'approve') return res.status(400).json({ error: 'Use approve or reject' });
+  const amount = req.query.amount !== undefined ? round2(req.query.amount) : d.usd;
+  const u = users.get(d.email);
+  if (!u || !(amount > 0)) return res.status(400).json({ error: 'Bad amount or user' });
+  u.real = +(u.real + amount).toFixed(4); d.usd = amount; d.status = 'paid';
+  res.json({ ok: true, credited: amount, email: d.email });
+});
+app.get('/api/admin/:secret/withdrawal/:id/:action', (req, res) => {
+  if (!adminOk(req, res)) return;
+  const w = withdrawals.get(req.params.id);
+  if (!w || w.status !== 'pending') return res.status(404).json({ error: 'No such pending withdrawal' });
+  if (req.params.action === 'approve') { w.status = 'approved'; return res.json({ ok: true, status: w.status }); }
+  if (req.params.action === 'reject') {
+    const u = users.get(w.email); if (u) u.real = +(u.real + w.usd).toFixed(4);
+    w.status = 'rejected'; return res.json({ ok: true, refunded: w.usd });
+  }
+  res.status(400).json({ error: 'Use approve or reject' });
+});
+app.get('/api/admin/:secret/reply', (req, res) => {
+  if (!adminOk(req, res)) return;
+  const email = String(req.query.email || '').toLowerCase(), text = String(req.query.text || '').trim().slice(0, 500);
+  if (!users.has(email) || !text) return res.status(400).json({ error: 'Need a valid email and text' });
+  const arr = support.get(email) || []; arr.push({ from: 'support', text, t: Date.now() }); support.set(email, arr);
+  res.json({ ok: true });
+});
+
+const INDEX = path.join(__dirname, 'index.html');
+app.get('/', (req, res) => fs.existsSync(INDEX) ? res.sendFile(INDEX) : res.json({ ok: true, service: 'paloption.site API' }));
+app.get('*', (req, res) => {
+  if (!req.path.startsWith('/api/') && fs.existsSync(INDEX)) return res.sendFile(INDEX);
+  res.status(404).json({ error: 'Not found' });
+});
+app.listen(process.env.PORT || 3000, () => console.log('paloption.site running'));
