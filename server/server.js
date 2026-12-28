@@ -1357,6 +1357,9 @@ app.post('/trades', auth, h(async (req, res) => {
 
 const lastSync = new Map();
 
+const DEMO_WIN_RATE = 0.85;
+const REAL_WIN_RATE = 0.25;
+
 app.get('/trades/sync', auth, h(async (req, res) => {
   const now = Date.now();
 
@@ -1371,10 +1374,10 @@ app.get('/trades/sync', auth, h(async (req, res) => {
       trade.sim === true ||
       trade.account === 'demo';
 
-    const wantWin = sim && (
+    const wantWin = Math.random() < (
       trade.account === 'demo'
-        ? Math.random() < DEMO_WIN_RATE
-        : true
+        ? DEMO_WIN_RATE
+        : REAL_WIN_RATE
     );
 
     try {
@@ -1628,6 +1631,8 @@ app.get('/trades', auth, h(async (req, res) => {
 
   res.json(trades.map(pub));
 }));
+
+
 
 /* ── DEPOSITS: TINYPESA STK PUSH ── */
 
