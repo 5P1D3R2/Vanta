@@ -2111,17 +2111,20 @@ function Support(app){
 
 
 
+
 /* ═══════════════════════════════════════════
    VANTA DEPOSIT — FIXED INTERNATIONAL UI
    Kenya +254 | Tanzania +255 | Uganda +256
    Backend: POST /deposits | GET /deposits/:id
 ═══════════════════════════════════════════ */
 
-
-/* ═══ DEPOSIT — bottom sheet: M-Pesa · USDT (TRC20) · Card ═══ */
+/* ═══ DEPOSIT — M-Pesa · USDT (TRC20) ═══ */
 const MPESA_MAX=1900;
 const USDT_ADDR='TEa6f1X7c8KqoFamr4eNfu2ReFyCS2oHPH';
-const USDT_QR='<svg viewBox="-2 -2 41 41" xmlns="http://www.w3.org/2000/svg" shape-rendering="crispEdges"><rect x="-2" y="-2" width="41" height="41" rx="2" fill="#fff"/><path d="M2 2h7v1h-7zM14 2h1v1h-1zM17 2h2v1h-2zM22 2h3v1h-3zM28 2h7v1h-7zM2 3h1v1h-1zM8 3h1v1h-1zM13 3h4v1h-4zM18 3h4v1h-4zM23 3h3v1h-3zM28 3h1v1h-1zM34 3h1v1h-1zM2 4h1v1h-1zM4 4h3v1h-3zM8 4h1v1h-1zM15 4h4v1h-4zM20 4h1v1h-1zM22 4h1v1h-1zM24 4h1v1h-1zM28 4h1v1h-1zM30 4h3v1h-3zM34 4h1v1h-1zM2 5h1v1h-1zM4 5h3v1h-3zM8 5h1v1h-1zM12 5h3v1h-3zM21 5h1v1h-1zM24 5h1v1h-1zM28 5h1v1h-1zM30 5h3v1h-3zM34 5h1v1h-1zM2 6h1v1h-1zM4 6h3v1h-3zM8 6h1v1h-1zM10 6h1v1h-1zM12 6h2v1h-2zM15 6h2v1h-2zM18 6h2v1h-2zM21 6h1v1h-1zM25 6h2v1h-2zM28 6h1v1h-1zM30 6h3v1h-3zM34 6h1v1h-1zM2 7h1v1h-1zM8 7h1v1h-1zM11 7h1v1h-1zM18 7h1v1h-1zM20 7h1v1h-1zM26 7h1v1h-1zM28 7h1v1h-1zM34 7h1v1h-1zM2 8h7v1h-7zM10 8h1v1h-1zM12 8h1v1h-1zM14 8h1v1h-1zM16 8h1v1h-1zM18 8h1v1h-1zM20 8h1v1h-1zM22 8h1v1h-1zM24 8h1v1h-1zM26 8h1v1h-1zM28 8h7v1h-7zM10 9h1v1h-1zM15 9h1v1h-1zM19 9h2v1h-2zM22 9h1v1h-1zM24 9h1v1h-1zM26 9h1v1h-1zM4 10h2v1h-2zM8 10h3v1h-3zM12 10h2v1h-2zM16 10h1v1h-1zM19 10h1v1h-1zM23 10h1v1h-1zM27 10h2v1h-2zM30 10h1v1h-1zM6 11h2v1h-2zM9 11h2v1h-2zM13 11h2v1h-2zM16 11h2v1h-2zM19 11h1v1h-1zM21 11h4v1h-4zM27 11h3v1h-3zM31 11h2v1h-2zM2 12h4v1h-4zM8 12h1v1h-1zM11 12h2v1h-2zM14 12h1v1h-1zM19 12h2v1h-2zM22 12h2v1h-2zM25 12h1v1h-1zM28 12h2v1h-2zM32 12h3v1h-3zM2 13h1v1h-1zM5 13h1v1h-1zM15 13h2v1h-2zM20 13h3v1h-3zM25 13h2v1h-2zM30 13h1v1h-1zM33 13h2v1h-2zM2 14h1v1h-1zM5 14h1v1h-1zM7 14h5v1h-5zM13 14h2v1h-2zM22 14h3v1h-3zM26 14h2v1h-2zM30 14h2v1h-2zM34 14h1v1h-1zM3 15h4v1h-4zM10 15h2v1h-2zM13 15h1v1h-1zM24 15h3v1h-3zM28 15h2v1h-2zM33 15h2v1h-2zM4 16h1v1h-1zM6 16h4v1h-4zM12 16h2v1h-2zM24 16h1v1h-1zM26 16h2v1h-2zM29 16h1v1h-1zM31 16h1v1h-1zM2 17h1v1h-1zM5 17h3v1h-3zM9 17h1v1h-1zM11 17h2v1h-2zM31 17h2v1h-2zM34 17h1v1h-1zM2 18h1v1h-1zM7 18h4v1h-4zM24 18h3v1h-3zM28 18h4v1h-4zM34 18h1v1h-1zM2 19h1v1h-1zM5 19h3v1h-3zM9 19h2v1h-2zM24 19h3v1h-3zM28 19h4v1h-4zM34 19h1v1h-1zM7 20h2v1h-2zM11 20h1v1h-1zM13 20h1v1h-1zM27 20h1v1h-1zM32 20h1v1h-1zM6 21h2v1h-2zM9 21h1v1h-1zM11 21h1v1h-1zM13 21h1v1h-1zM24 21h2v1h-2zM28 21h2v1h-2zM33 21h1v1h-1zM2 22h1v1h-1zM5 22h1v1h-1zM8 22h1v1h-1zM10 22h3v1h-3zM14 22h1v1h-1zM22 22h2v1h-2zM29 22h1v1h-1zM31 22h1v1h-1zM33 22h1v1h-1zM2 23h1v1h-1zM6 23h2v1h-2zM9 23h1v1h-1zM12 23h4v1h-4zM20 23h1v1h-1zM22 23h1v1h-1zM24 23h1v1h-1zM27 23h3v1h-3zM32 23h1v1h-1zM34 23h1v1h-1zM4 24h1v1h-1zM8 24h1v1h-1zM14 24h1v1h-1zM17 24h1v1h-1zM19 24h5v1h-5zM25 24h2v1h-2zM28 24h1v1h-1zM33 24h2v1h-2zM3 25h2v1h-2zM9 25h1v1h-1zM12 25h1v1h-1zM14 25h5v1h-5zM20 25h1v1h-1zM22 25h1v1h-1zM24 25h1v1h-1zM27 25h3v1h-3zM31 25h1v1h-1zM33 25h2v1h-2zM2 26h2v1h-2zM6 26h4v1h-4zM14 26h1v1h-1zM17 26h2v1h-2zM24 26h7v1h-7zM32 26h2v1h-2zM10 27h2v1h-2zM14 27h1v1h-1zM19 27h2v1h-2zM24 27h1v1h-1zM26 27h1v1h-1zM30 27h2v1h-2zM2 28h7v1h-7zM10 28h1v1h-1zM13 28h1v1h-1zM15 28h3v1h-3zM19 28h1v1h-1zM22 28h1v1h-1zM24 28h3v1h-3zM28 28h1v1h-1zM30 28h1v1h-1zM32 28h1v1h-1zM2 29h1v1h-1zM8 29h1v1h-1zM12 29h1v1h-1zM15 29h3v1h-3zM19 29h1v1h-1zM21 29h1v1h-1zM23 29h1v1h-1zM25 29h2v1h-2zM30 29h3v1h-3zM34 29h1v1h-1zM2 30h1v1h-1zM4 30h3v1h-3zM8 30h1v1h-1zM12 30h1v1h-1zM14 30h3v1h-3zM18 30h1v1h-1zM21 30h1v1h-1zM25 30h7v1h-7zM33 30h2v1h-2zM2 31h1v1h-1zM4 31h3v1h-3zM8 31h1v1h-1zM10 31h1v1h-1zM12 31h2v1h-2zM18 31h2v1h-2zM22 31h3v1h-3zM29 31h2v1h-2zM32 31h3v1h-3zM2 32h1v1h-1zM4 32h3v1h-3zM8 32h1v1h-1zM10 32h3v1h-3zM17 32h1v1h-1zM19 32h3v1h-3zM24 32h1v1h-1zM28 32h1v1h-1zM31 32h1v1h-1zM2 33h1v1h-1zM8 33h1v1h-1zM11 33h1v1h-1zM16 33h4v1h-4zM21 33h4v1h-4zM28 33h1v1h-1zM30 33h1v1h-1zM34 33h1v1h-1zM2 34h7v1h-7zM11 34h2v1h-2zM15 34h1v1h-1zM19 34h1v1h-1zM22 34h1v1h-1zM24 34h2v1h-2zM27 34h4v1h-4zM32 34h1v1h-1z" fill="#000"/><circle cx="18.5" cy="18.5" r="4.7" fill="#26A17B"/><rect x="15.4" y="15.6" width="6.2" height="1.5" fill="#fff"/><rect x="17.8" y="16.8" width="1.4" height="4.6" fill="#fff"/></svg>';
+
+/* Real QR encoding of the existing USDT wallet address */
+const USDT_QR=`<img src="https://api.qrserver.com/v1/create-qr-code/?size=400x400&amp;margin=12&amp;data=TEa6f1X7c8KqoFamr4eNfu2ReFyCS2oHPH" alt="USDT TRC20 deposit QR code" style="width:100%;max-width:320px;height:auto;display:block;margin:auto;background:#fff;border-radius:20px;padding:8px">`;
+
 let DEP_SHEET=null;
 
 /* the route /deposit simply opens the sheet over the trade page */
@@ -2133,6 +2136,7 @@ function Deposit(app){
 
 /* ── M-Pesa deposit pop-up: waiting → success (or failed) ── */
 let DEP_MODAL=null;
+
 function depModalShow(html){
   if(!DEP_MODAL||!DEP_MODAL.isConnected){
     DEP_MODAL=document.createElement('div');
@@ -2145,21 +2149,32 @@ function depModalShow(html){
   }
   DEP_MODAL.innerHTML=`<div class="dpm"><button class="dpm-x" data-x aria-label="Close">${icon('x',16)}</button>${html}</div>`;
 }
+
 function startDepositFlow(dep){
   const kes=dep.instructions&&dep.instructions.kesAmount;
   const usd=money(dep.amount||dep.total);
+
   depModalShow(`<h3>Deposit funds</h3><div class="dpm-sub">MPESA</div>
     <div class="dep-spin"></div><h4>Check your phone</h4>
     <p>We've sent an STK push for <b>${usd}</b>${kes?' (~KES '+Number(kes).toLocaleString('en-US')+')':''}. Enter your M-Pesa PIN to complete the deposit.</p>
     <small>Waiting for confirmation... you have about 4 minutes to complete the prompt.</small>`);
+
   let n=0;
+
   const iv=setInterval(async()=>{
     n++;
     try{
       const d=await API.getDeposit(dep.id);
+
       if(d.status==='confirmed'){
         clearInterval(iv);
-        try{const r=await API.me();Auth.u=r.user||r;Bus.emit('wallet')}catch(e){}
+
+        try{
+          const r=await API.me();
+          Auth.u=r.user||r;
+          Bus.emit('wallet');
+        }catch(e){}
+
         depModalShow(`<h3>Deposit successful</h3><div class="dpm-sub">MPESA</div>
           <div class="dpm-ok">${icon('check',34)}</div>
           <h4>${money(d.total)} credited to your account</h4>
@@ -2167,8 +2182,10 @@ function startDepositFlow(dep){
           <button class="dpm-done" data-x>Done</button>`);
         return;
       }
+
       if(d.status==='failed'){
         clearInterval(iv);
+
         depModalShow(`<h3>Deposit not completed</h3><div class="dpm-sub">MPESA</div>
           <div class="dpm-ok bad">${icon('x',30)}</div>
           <h4>The payment was cancelled or failed</h4>
@@ -2177,8 +2194,10 @@ function startDepositFlow(dep){
         return;
       }
     }catch(e){}
+
     if(n>=80){
       clearInterval(iv);
+
       depModalShow(`<h3>Deposit funds</h3><div class="dpm-sub">MPESA</div>
         <h4>Still waiting for confirmation</h4>
         <p>If you approved the prompt, your balance updates automatically within a few minutes.</p>
@@ -2189,152 +2208,350 @@ function startDepositFlow(dep){
 
 function openDepositSheet(){
   if(!requireAuth())return;
+
   if(DEP_SHEET&&DEP_SHEET.isConnected)DEP_SHEET.remove();
+
   const ov=sheet('<div class="dp-root"></div>');
   DEP_SHEET=ov;
+
   ov.querySelector('.sbox').classList.add('dpbox');
+
   const root=ov.querySelector('.dp-root');
   const kesFmt=n=>Number(n).toLocaleString('en-US');
+
   const head=back=>`<div class="dp-h"><div><h3>Deposit Funds</h3><p>Choose your payment method</p></div>
     <button class="dp-x" data-a="close" aria-label="Close">${icon('x',18)}</button></div>
     ${back?`<button class="dp-back" data-a="back">${icon('arrow-left',16)} Back</button>`:''}`;
+
   const foot='<div class="dp-foot"><span><i></i>Secure</span><span><i></i>Instant</span><span><i></i>24/7 Support</span></div>';
-  const set=(html,wire)=>{root.innerHTML=html;ov.querySelector('.sbox').scrollTop=0;if(wire)wire()};
+
+  const set=(html,wire)=>{
+    root.innerHTML=html;
+    ov.querySelector('.sbox').scrollTop=0;
+    if(wire)wire();
+  };
+
   root.addEventListener('click',e=>{
-    const b=e.target.closest('[data-a]');if(!b)return;
+    const b=e.target.closest('[data-a]');
+    if(!b)return;
+
     if(b.dataset.a==='close')ov.remove();
     if(b.dataset.a==='back')showList();
   });
 
+  /* ═══ PAYMENT METHOD SELECTION ═══ */
   function showList(){
     set(head(false)+`<div class="dp-opts">
-      <button class="dp-opt" data-m="mpesa"><span class="dp-ic">${icon('phone',26)}</span>
-        <span class="dp-t"><b>M-Pesa</b><small>Instant mobile money</small></span><span class="dp-ar">${icon('arrow-up-right',20)}</span></button>
-      <button class="dp-opt" data-m="usdt"><span class="dp-ic usdt"><svg width="34" height="34" viewBox="0 0 34 34"><circle cx="17" cy="17" r="17" fill="#26A17B"/><rect x="9" y="9" width="16" height="3.6" fill="#fff"/><rect x="15.1" y="11" width="3.8" height="14" fill="#fff"/></svg></span>
-        <span class="dp-t"><b>USDT (TRC20)</b><small>Cryptocurrency</small></span><span class="dp-ar">${icon('arrow-up-right',20)}</span></button>
-      <button class="dp-opt" data-m="card"><span class="dp-ic">${icon('card',26)}</span>
-        <span class="dp-t"><b>Card</b><small>Visa, Mastercard · Coming soon</small></span><span class="dp-ar">${icon('arrow-up-right',20)}</span></button>
+
+      <button class="dp-opt" data-m="mpesa">
+        <span class="dp-ic">${icon('phone',26)}</span>
+        <span class="dp-t">
+          <b>M-Pesa</b>
+          <small>Instant mobile money</small>
+        </span>
+        <span class="dp-ar">${icon('arrow-up-right',20)}</span>
+      </button>
+
+      <button class="dp-opt" data-m="usdt">
+        <span class="dp-ic usdt">
+          <svg width="34" height="34" viewBox="0 0 34 34">
+            <circle cx="17" cy="17" r="17" fill="#26A17B"/>
+            <rect x="9" y="9" width="16" height="3.6" fill="#fff"/>
+            <rect x="15.1" y="11" width="3.8" height="14" fill="#fff"/>
+          </svg>
+        </span>
+        <span class="dp-t">
+          <b>USDT (TRC20)</b>
+          <small>Cryptocurrency</small>
+        </span>
+        <span class="dp-ar">${icon('arrow-up-right',20)}</span>
+      </button>
+
     </div>`+foot,()=>{
       $$('.dp-opt',root).forEach(b=>b.onclick=()=>{
-        const m=b.dataset.m;
-        if(m==='mpesa')showMpesa();
-        else if(m==='usdt')showUsdt();
-        else toast('info','Card deposits','Coming soon. Please use M-Pesa or USDT for now.');
+        if(b.dataset.m==='mpesa')showMpesa();
+        else if(b.dataset.m==='usdt')showUsdt();
       });
     });
   }
 
+  /* ═══ M-PESA DEPOSIT — SIMPLIFIED DESIGN ═══ */
   function showMpesa(){
+
     set(head(true)+`<div class="dp-card">
-      <div class="dp-ch"><span class="dp-ic sm">${icon('phone',22)}</span>
-        <div><b>M-Pesa</b><small>Min: $${MIN_DEPOSIT} • Max: $${MPESA_MAX.toLocaleString('en-US')}</small></div></div>
-      <label class="dp-l" for="dp-amt">Amount (USD)</label>
-      <div class="dp-in big"><span>$</span><input id="dp-amt" inputmode="decimal" placeholder="0.00" autocomplete="off"></div>
-      <div class="dp-chips">${[10,25,50,100,250,500].map(v=>`<button type="button" data-q="${v}">$${v}</button>`).join('')}</div>
-      <div class="dp-calc">
-        <div class="dp-calc-h">${icon('info',14)} Deposit calculator <em>$1 = KES ${KES_PER_USD}</em></div>
-        <label class="dp-l" for="dp-kesin">Enter amount in KES</label>
-        <div class="dp-in"><span>KES</span><input id="dp-kesin" inputmode="numeric" placeholder="e.g. 1000" autocomplete="off"></div>
-        <div class="dp-pay"><span>You will pay</span><b id="dp-kes">KES 0</b></div>
+
+      <div class="dp-ch">
+        <span class="dp-ic sm">${icon('phone',22)}</span>
+        <div>
+          <b>M-Pesa</b>
+          <small>Min: $${MIN_DEPOSIT} • Max: $${MPESA_MAX.toLocaleString('en-US')}</small>
+        </div>
       </div>
-      <label class="dp-l" for="dp-ph">Phone Number</label>
-      <div class="dp-in"><input id="dp-ph" type="tel" inputmode="tel" placeholder="e.g., 0712345678 or 254712345678" autocomplete="tel"></div>
-      <label class="dp-l" for="dp-promo">Promo code <em>(optional)</em></label>
-      <div class="dp-in"><input id="dp-promo" placeholder="WELCOME20" autocomplete="off" style="text-transform:uppercase"></div>
-      <p class="dp-note" id="dp-note"></p>
+
+      <label class="dp-l" for="dp-amt">Amount (USD)</label>
+
+      <div class="dp-in big">
+        <span>$</span>
+        <input id="dp-amt" inputmode="decimal"
+          placeholder="0.00" autocomplete="off">
+      </div>
+
+      <div id="dp-kes" style="margin-top:16px;color:var(--mut);font-size:14px">
+        ≈ KES 0 (Rate: 1 USD = ${KES_PER_USD} KES)
+      </div>
+
+      <div class="dp-chips">
+        ${[10,25,50,100,250,500].map(v=>
+          `<button type="button" data-q="${v}">$${v}</button>`
+        ).join('')}
+      </div>
+
+      <label class="dp-l" for="dp-ph">
+        M-Pesa number (from your first deposit)
+      </label>
+
+      <div class="dp-in">
+        <input id="dp-ph" type="tel" inputmode="tel"
+          placeholder="0712345678 or 254712345678"
+          autocomplete="tel">
+      </div>
+
+      <p class="dp-note" id="dp-note">
+        Deposits and withdrawals use this number only.
+      </p>
+
     </div>
-    <button class="dp-go" id="dp-go" disabled>Deposit $0 via M-Pesa</button>`+foot,()=>{
-      const amt=$('#dp-amt',root),kin=$('#dp-kesin',root),ph=$('#dp-ph',root),promo=$('#dp-promo',root);
-      const go=$('#dp-go',root),kout=$('#dp-kes',root),note=$('#dp-note',root);
-      const usd=()=>{const v=parseFloat(amt.value);return Number.isFinite(v)?Math.round(v*100)/100:0};
-      const phone=()=>{let d=ph.value.replace(/\D/g,'');
-        if(d.startsWith('0'))d='254'+d.slice(1);else if(d.length===9&&/^[17]/.test(d))d='254'+d;return d};
-      const bonus=()=>{const c=promo.value.trim().toUpperCase(),u=usd();
-        if(c==='WELCOME20')return Math.round(u*20)/100;
-        if(c==='BOOST50'&&u>=100)return Math.round(u*50)/100;return 0};
+
+    <button class="dp-go" id="dp-go" disabled>
+      Deposit $0 via M-Pesa
+    </button>`+foot,()=>{
+
+      const amt=$('#dp-amt',root);
+      const ph=$('#dp-ph',root);
+      const go=$('#dp-go',root);
+      const kout=$('#dp-kes',root);
+      const note=$('#dp-note',root);
+
+      const usd=()=>{
+        const v=parseFloat(amt.value);
+        return Number.isFinite(v)?Math.round(v*100)/100:0;
+      };
+
+      const phone=()=>{
+        let d=ph.value.replace(/\D/g,'');
+
+        if(d.startsWith('0'))d='254'+d.slice(1);
+        else if(d.length===9&&/^[17]/.test(d))d='254'+d;
+
+        return d;
+      };
+
       function refresh(){
-        const u=usd(),b=bonus();
-        kout.textContent='KES '+kesFmt(Math.ceil(u*KES_PER_USD));
+        const u=usd();
+
+        kout.textContent=
+          '≈ KES '+kesFmt(Math.ceil(u*KES_PER_USD))+
+          ' (Rate: 1 USD = '+KES_PER_USD+' KES)';
+
         let msg='';
-        if(u>0&&u<MIN_DEPOSIT)msg='Minimum deposit is $'+MIN_DEPOSIT.toFixed(2)+' (KES '+kesFmt(Math.ceil(MIN_DEPOSIT*KES_PER_USD))+').';
-        else if(u>MPESA_MAX)msg='Maximum per M-Pesa deposit is $'+MPESA_MAX.toLocaleString('en-US')+'.';
-        else if(promo.value.trim().toUpperCase()==='BOOST50'&&u<100)msg='BOOST50 needs a deposit of $100 or more.';
-        else if(b>0)msg='Bonus +$'+b.toFixed(2)+' · you will receive $'+(u+b).toFixed(2)+'.';
+
+        if(u>0&&u<MIN_DEPOSIT)
+          msg='Minimum deposit is $'+MIN_DEPOSIT.toFixed(2)+'.';
+        else if(u>MPESA_MAX)
+          msg='Maximum per M-Pesa deposit is $'+MPESA_MAX.toLocaleString('en-US')+'.';
+
         note.textContent=msg;
-        go.disabled=!(u>=MIN_DEPOSIT&&u<=MPESA_MAX&&/^254[17]\d{8}$/.test(phone()));
+
+        go.disabled=!(
+          u>=MIN_DEPOSIT &&
+          u<=MPESA_MAX &&
+          /^254[17]\d{8}$/.test(phone())
+        );
+
         go.textContent='Deposit $'+(u?String(u):'0')+' via M-Pesa';
       }
-      amt.addEventListener('input',()=>{const u=usd();kin.value=u?Math.ceil(u*KES_PER_USD):'';refresh()});
-      kin.addEventListener('input',()=>{
-        const k=parseFloat(kin.value.replace(/,/g,''))||0;
-        amt.value=k?(Math.ceil(k/KES_PER_USD*100)/100):'';refresh();
+
+      amt.addEventListener('input',refresh);
+      ph.addEventListener('input',refresh);
+
+      $$('.dp-chips button',root).forEach(b=>{
+        b.onclick=()=>{
+          amt.value=b.dataset.q;
+          refresh();
+        };
       });
-      ph.addEventListener('input',refresh);promo.addEventListener('input',refresh);
-      $$('.dp-chips button',root).forEach(b=>b.onclick=()=>{
-        amt.value=b.dataset.q;kin.value=Math.ceil(+b.dataset.q*KES_PER_USD);refresh();
-      });
+
       go.onclick=async()=>{
         if(go.disabled)return;
-        go.disabled=true;go.textContent='Sending request…';
+
+        go.disabled=true;
+        go.textContent='Sending request…';
+
         try{
-          const body={method:'mpesa',amount:usd(),phone:phone()};
-          const c=promo.value.trim().toUpperCase();if(c)body.bonusCode=c;
+          const body={
+            method:'mpesa',
+            amount:usd(),
+            phone:phone()
+          };
+
           const dep=await API.createDeposit(body);
+
           ov.remove();
           startDepositFlow(dep);
-        }catch(e){toast('warn','Deposit failed',e.message);refresh()}
+
+        }catch(e){
+          toast('warn','Deposit failed',e.message);
+          refresh();
+        }
       };
+
       refresh();
     });
   }
 
+  /* ═══ USDT TRC20 DEPOSIT ═══ */
   function showUsdt(){
+
     set(head(true)+`<div class="dp-card">
-      <div class="dp-net"><small>Network</small><b>TRX <em>Tron (TRC20)</em></b></div>
-      <div class="dp-qr">${USDT_QR}</div>
+
+      <div class="dp-net">
+        <small>Network</small>
+        <b>TRX <em>Tron (TRC20)</em></b>
+      </div>
+
+      <div class="dp-qr">
+        ${USDT_QR}
+      </div>
+
       <small class="dp-l">USDT (TRC20) deposit address</small>
-      <div class="dp-addr"><code>${USDT_ADDR}</code><button type="button" class="dp-copy" id="dp-copy" aria-label="Copy address">${icon('copy',18)}</button></div>
+
+      <div class="dp-addr">
+        <code>${USDT_ADDR}</code>
+        <button type="button" class="dp-copy" id="dp-copy" aria-label="Copy address">
+          ${icon('copy',18)}
+        </button>
+      </div>
+
       <div class="dp-rows">
         <div><span>Deposit to</span><b>Real wallet</b></div>
         <div><span>Minimum deposit</span><b>$${MIN_DEPOSIT.toFixed(2)} USDT</b></div>
         <div><span>Credited</span><b>After network confirmation</b></div>
       </div>
-      <p class="dp-warn">Send only USDT on the TRON (TRC20) network. Other coins or networks cannot be recovered.</p>
+
+      <p class="dp-warn">
+        Send only USDT on the TRON (TRC20) network.
+        Other coins or networks cannot be recovered.
+      </p>
+
     </div>
+
     <div class="dp-card">
-      <div class="dp-ch"><div><b>After you send</b><small>Tell us about the transfer so we can credit it</small></div></div>
+      <div class="dp-ch">
+        <div>
+          <b>After you send</b>
+          <small>Tell us about the transfer so we can credit it</small>
+        </div>
+      </div>
+
       <label class="dp-l" for="dp-uamt">Amount sent (USDT)</label>
-      <div class="dp-in"><span>$</span><input id="dp-uamt" inputmode="decimal" placeholder="0.00" autocomplete="off"></div>
+
+      <div class="dp-in">
+        <span>$</span>
+        <input id="dp-uamt" inputmode="decimal"
+          placeholder="0.00" autocomplete="off">
+      </div>
+
       <label class="dp-l" for="dp-tx">Transaction ID (TXID)</label>
-      <div class="dp-in"><input id="dp-tx" placeholder="Paste the transaction hash" autocomplete="off" autocapitalize="off"></div>
+
+      <div class="dp-in">
+        <input id="dp-tx"
+          placeholder="Paste the transaction hash"
+          autocomplete="off" autocapitalize="off">
+      </div>
+
       <p class="dp-note" id="dp-unote"></p>
     </div>
-    <button class="dp-go" id="dp-usend" disabled>I've sent it</button>`+foot,()=>{
+
+    <button class="dp-go" id="dp-usend" disabled>
+      I've sent it
+    </button>`+foot,()=>{
+
       $('#dp-copy',root).onclick=async()=>{
-        try{await navigator.clipboard.writeText(USDT_ADDR)}catch(e){window.prompt('Copy the USDT (TRC20) address:',USDT_ADDR);return}
-        toast('ok','Copied to clipboard','Please verify the address when pasting to prevent tampering.');
+        try{
+          await navigator.clipboard.writeText(USDT_ADDR);
+        }catch(e){
+          window.prompt('Copy the USDT (TRC20) address:',USDT_ADDR);
+          return;
+        }
+
+        toast('ok','Copied to clipboard',
+          'Please verify the address when pasting to prevent tampering.');
       };
-      const ua=$('#dp-uamt',root),tx=$('#dp-tx',root),btn=$('#dp-usend',root),note=$('#dp-unote',root);
-      const val=()=>{const a=parseFloat(ua.value)||0,t=tx.value.trim();
+
+      const ua=$('#dp-uamt',root);
+      const tx=$('#dp-tx',root);
+      const btn=$('#dp-usend',root);
+      const note=$('#dp-unote',root);
+
+      const val=()=>{
+        const a=parseFloat(ua.value)||0;
+        const t=tx.value.trim();
+
         const okT=/^[a-fA-F0-9]{64}$/.test(t);
-        note.textContent=a>0&&a<MIN_DEPOSIT?'Minimum deposit is $'+MIN_DEPOSIT.toFixed(2)+'.':(t&&!okT?'A TRON transaction ID is 64 characters (letters and numbers).':'');
-        btn.disabled=!(a>=MIN_DEPOSIT&&okT)};
-      ua.addEventListener('input',val);tx.addEventListener('input',val);
+
+        note.textContent=
+          a>0&&a<MIN_DEPOSIT
+            ?'Minimum deposit is $'+MIN_DEPOSIT.toFixed(2)+'.'
+            :(t&&!okT
+              ?'A TRON transaction ID is 64 characters (letters and numbers).'
+              :'');
+
+        btn.disabled=!(a>=MIN_DEPOSIT&&okT);
+      };
+
+      ua.addEventListener('input',val);
+      tx.addEventListener('input',val);
+
       btn.onclick=async()=>{
-        if(btn.disabled)return;btn.disabled=true;btn.textContent='Submitting…';
+        if(btn.disabled)return;
+
+        btn.disabled=true;
+        btn.textContent='Submitting…';
+
         try{
           const a=Math.round((parseFloat(ua.value)||0)*100)/100;
-          await API.createDeposit({method:'usdt',amount:a,txid:tx.value.trim().toLowerCase()});
-          set(head(false)+`<div class="dp-wait"><div class="dp-ok">${icon('check',30)}</div><h3>Deposit submitted</h3>
-            <p>We received your USDT transfer details for <b>$${a.toFixed(2)}</b>. Your real wallet is credited as soon as the transfer is confirmed on the network.</p>
-            <button class="dp-go" data-a="close">Done</button></div>`);
-        }catch(e){toast('warn','Could not submit',e.message);btn.textContent="I've sent it";val()}
+
+          await API.createDeposit({
+            method:'usdt',
+            amount:a,
+            txid:tx.value.trim().toLowerCase()
+          });
+
+          set(head(false)+`<div class="dp-wait">
+            <div class="dp-ok">${icon('check',30)}</div>
+            <h3>Deposit submitted</h3>
+            <p>
+              We received your USDT transfer details for
+              <b>$${a.toFixed(2)}</b>.
+              Your real wallet is credited as soon as the transfer
+              is confirmed on the network.
+            </p>
+            <button class="dp-go" data-a="close">Done</button>
+          </div>`);
+
+        }catch(e){
+          toast('warn','Could not submit',e.message);
+          btn.textContent="I've sent it";
+          val();
+        }
       };
     });
   }
 
   showList();
 }
+
+
 
 
 /* ═══ WITHDRAW ═══ */
