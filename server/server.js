@@ -1353,11 +1353,13 @@ app.post('/trades', auth, h(async (req, res) => {
   res.json(pub(trade));
 }));
 
+
 /* ── TRADE SETTLEMENT ── */
 
 const lastSync = new Map();
 
-const DEMO_WIN_RATE = 0.85;
+// DEMO_WIN_RATE is already declared elsewhere in server.js.
+// Keep that existing declaration (0.85).
 const REAL_WIN_RATE = 0.25;
 
 app.get('/trades/sync', auth, h(async (req, res) => {
@@ -1632,7 +1634,7 @@ app.get('/trades', auth, h(async (req, res) => {
   res.json(trades.map(pub));
 }));
 
-
+          
 
 /* ── DEPOSITS: TINYPESA STK PUSH ── */
 
