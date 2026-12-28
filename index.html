@@ -2336,99 +2336,286 @@ function openDepositSheet(){
   showList();
 }
 
+
 /* ═══ WITHDRAW ═══ */
 function Withdraw(app){
   const METHODS=[
     {id:'mpesa',name:'M-Pesa',fee:1,ph:'07XX XXX XXX (Safaricom)'},
-    {id:'usdt',name:'USDT · TRC-20',fee:1,ph:'T… TRC-20 address'},
-    {id:'btc',name:'BTC',fee:2,ph:'bc1… or 1… Bitcoin address'},
-    {id:'eth',name:'ETH · ERC-20',fee:1.5,ph:'0x… Ethereum address'},
-    {id:'card',name:'Visa / Mastercard',fee:0,ph:'16-digit card number'},
+    {id:'usdt',name:'USDT (TRC20)',fee:1,ph:'T... TRC20 wallet address'},
   ];
-  let method='mpesa',wd=null,phase='form';
+
+  let method='mpesa',wd=null,phase='select';
+
   const M=()=>METHODS.find(m=>m.id===method);
-  const feeOf=m=>m==='card'?0:{mpesa:1,usdt:1,btc:2,eth:1.5}[m];
-  const feeOfAmt=a=>method==='card'?+(a*0.015).toFixed(2):feeOf(method);
+  const feeOf=()=>1;
+
   function recentHTML(list){
     if(!list.length)return '';
-    return `<div class="pn"><label class="hint" style="font-weight:700;color:var(--mut);text-transform:uppercase;font-size:10px;letter-spacing:.08em">Recent withdrawals</label>
-      <table class="tbl"><tr><th>Time</th><th>Method</th><th>Amount</th><th>Status</th></tr>
-      ${list.map(w=>`<tr><td class="mono" style="font-size:11px">${fmtDT(w.time)}</td>
-        <td>${w.method.toUpperCase()}</td><td class="mono">${money(w.amount)}</td>
-        <td><span class="badge ${w.status==='processed'?'done':'pend'}">${w.status==='processed'?'SENT':'PROCESSING'}</span></td></tr>`).join('')}
-      </table></div>`;
+    return `<div class="pn">
+      <label class="hint" style="font-weight:700;color:var(--mut);text-transform:uppercase;font-size:10px;letter-spacing:.08em">Recent withdrawals</label>
+      <table class="tbl">
+      <tr><th>Time</th><th>Method</th><th>Amount</th><th>Status</th></tr>
+      ${list.map(w=>`<tr>
+        <td class="mono" style="font-size:11px">${fmtDT(w.time)}</td>
+        <td>${w.method.toUpperCase()}</td>
+        <td class="mono">${money(w.amount)}</td>
+        <td><span class="badge ${w.status==='processed'?'done':'pend'}">${w.status==='processed'?'SENT':'PROCESSING'}</span></td>
+      </tr>`).join('')}
+      </table>
+    </div>`;
   }
+
   function draw(){
-    app.innerHTML=shell('/withdraw',`<div class="pg"><div class="pg-head"><h1>Withdraw</h1></div><div id="w-body"></div></div>`);
+    app.innerHTML=shell('/withdraw',`
+      <div class="pg">
+        <div class="pg-head"><h1>Withdraw</h1></div>
+        <div id="w-body"></div>
+      </div>
+    `);
+
     wireShell();
+
     (async()=>{
       const txs=await API.listTx();
       const body=$('#w-body');
-      if(phase==='form'){
+
+      if(phase==='select'){
+        body.innerHTML=`
+          <div class="pn" style="padding:0;overflow:hidden">
+            <div style="padding:20px;border-bottom:1px solid var(--line)">
+              <h2 style="font-size:22px;margin:0 0 5px">Withdraw Funds</h2>
+              <div class="hint">Balance: ${money(Auth.u?Auth.u.wallets.real:0)}</div>
+            </div>
+
+            <div style="padding:20px;display:grid;gap:14px">
+
+              <button class="mrow" data-m="mpesa"
+                style="width:100%;display:flex;align-items:center;text-align:left;padding:20px;border-radius:18px;gap:16px">
+                <span class="mg" style="width:55px;height:55px;display:grid;place-items:center;border-radius:15px;font-size:25px">M</span>
+                <span style="flex:1">
+                  <b style="font-size:17px">M-Pesa</b>
+                  <i style="display:block;margin-top:5px">Withdraw to mobile money</i>
+                </span>
+                <span style="font-size:24px">→</span>
+              </button>
+
+              <button class="mrow" data-m="usdt"
+                style="width:100%;display:flex;align-items:center;text-align:left;padding:20px;border-radius:18px;gap:16px">
+                <span class="mg" style="width:55px;height:55px;display:grid;place-items:center;border-radius:15px;font-size:25px;color:#22b58b">₮</span>
+                <span style="flex:1">
+                  <b style="font-size:17px">USDT (TRC20)</b>
+                  <i style="display:block;margin-top:5px">Withdraw to crypto wallet</i>
+                </span>
+                <span style="font-size:24px">→</span>
+              </button>
+
+            </div>
+          </div>
+          ${recentHTML(txs.filter(t=>t.type==='withdrawal').slice(0,5))}
+        `;
+
+        $$('.mrow',app).forEach(b=>{
+          b.onclick=()=>{
+            method=b.dataset.m;
+            phase='form';
+            draw();
+          };
+        });
+
+      }else if(phase==='form'){
+
         const bal=Auth.u?Auth.u.wallets.real:0;
-        body.innerHTML=`<div class="pn">
-        <label class="hint" style="font-weight:700;color:var(--mut);text-transform:uppercase;font-size:10px;letter-spacing:.08em;margin:0 0 8px">Payout method</label>
-        ${METHODS.map(m=>`<button class="mrow ${m.id===method?'on':''}" data-m="${m.id}">
-          <span class="mg">${m.id==='card'?icon('card',17):{mpesa:'M',usdt:'₮',btc:'₿',eth:'Ξ'}[m.id]}</span>
-          <span><b>${m.name}</b><i>${m.id==='mpesa'?'to your Safaricom number':m.id==='card'?'fee 1.5%':'fee '+money(m.fee)}</i></span></button>`).join('')}
-        <label class="hint" style="font-weight:700;color:var(--mut);font-size:12px;margin:12px 0 4px">Amount (USD) · available ${money(bal)}</label>
-        <input id="w-amt" inputmode="decimal" placeholder="50.00">
-        <div class="qchips">${[25,50,100,250].map(v=>`<button data-q="${v}">${v}</button>`).join('')}<button data-q="max">MAX</button></div>
-        <label class="hint" style="font-weight:700;color:var(--mut);font-size:12px;margin:10px 0 4px">${method==='mpesa'?'M-Pesa phone number':'Payout address'}</label>
-        <input id="w-addr" placeholder="${M().ph}">
-        <div class="sum-r" style="margin-top:10px"><span>Fee</span><b id="w-fee">—</b></div>
-        ${method==='mpesa'?`<div class="sum-r"><span>Approx. M-Pesa credit</span><b id="w-kes">—</b></div>`:''}
-        <div class="sum-r tot"><span>You receive</span><b id="w-net">—</b></div>
-        <button class="btn btn-up wide" id="w-go" style="margin-top:12px">${icon('send',14)} Request withdrawal</button>
-      </div>${recentHTML(txs.filter(t=>t.type==='withdrawal').slice(0,5))}`;
-        wireForm();
+
+        const registeredPhone=
+          Auth.u?.phone ||
+          Auth.u?.phoneNumber ||
+          Auth.u?.mpesaPhone ||
+          '';
+
+        const maskedPhone=registeredPhone
+          ? registeredPhone.slice(0,3)+'***'+registeredPhone.slice(-3)
+          : 'your registered M-Pesa number';
+
+        body.innerHTML=`
+          <div class="pn" style="padding:0;overflow:hidden">
+
+            <div style="padding:20px;border-bottom:1px solid var(--line)">
+              <h2 style="font-size:22px;margin:0 0 5px">Withdraw Funds</h2>
+              <div class="hint">Balance: ${money(bal)}</div>
+            </div>
+
+            <div style="padding:20px">
+
+              <button class="btn" id="w-back" style="background:transparent;padding:0;margin-bottom:20px">
+                ← Back
+              </button>
+
+              <label class="hint" style="font-weight:700;font-size:13px;display:block;margin-bottom:10px">
+                Amount (USD)
+              </label>
+
+              <input id="w-amt" type="number" inputmode="decimal"
+                min="10" max="1900" step="0.01" placeholder="0.00"
+                style="width:100%;font-size:18px;padding:17px">
+
+              <div class="hint" style="margin-top:10px">
+                Min: $10 • Max: $1,900
+              </div>
+
+              ${method==='mpesa'?`
+                <div style="margin-top:24px">
+                  <label class="hint" style="font-weight:700;font-size:14px">M-Pesa</label>
+                  <p style="line-height:1.6;margin-top:12px">
+                    Withdrawals will be sent to your registered number:
+                    <b>${esc(maskedPhone)}</b>
+                  </p>
+                  ${!registeredPhone?`
+                    <input id="w-addr" placeholder="Enter M-Pesa phone number"
+                      style="width:100%;margin-top:10px">
+                  `:''}
+                </div>
+              `:`
+                <div style="margin-top:24px">
+                  <label class="hint" style="font-weight:700;font-size:14px">
+                    TRC20 Wallet Address
+                  </label>
+                  <input id="w-addr" placeholder="T..."
+                    style="width:100%;margin-top:10px">
+                </div>
+              `}
+
+              <button class="btn btn-up wide" id="w-go"
+                style="margin-top:22px;padding:18px;font-size:16px">
+                Withdraw
+              </button>
+
+            </div>
+          </div>
+        `;
+
+        $('#w-back').onclick=()=>{
+          phase='select';
+          draw();
+        };
+
+        $('#w-go').onclick=async()=>{
+          const a=parseFloat($('#w-amt').value)||0;
+
+          const addr=method==='mpesa'
+            ? (registeredPhone||$('#w-addr')?.value.trim()||'')
+            : $('#w-addr').value.trim();
+
+          if(a<1)
+            return toast('warn','Invalid amount','Minimum withdrawal is $1.');
+
+          if(a>1900)
+            return toast('warn','Invalid amount','Maximum withdrawal is $1,900.');
+
+          if(a>bal)
+            return toast('warn','Insufficient balance','Your available balance is too low.');
+
+          if(!addr)
+            return toast('warn','Missing details','Please provide your withdrawal details.');
+
+          if(method==='usdt'&&!/^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(addr))
+            return toast('warn','Invalid wallet','Enter a valid TRC20 wallet address.');
+
+          const f=feeOf();
+
+          const okY=await confirmDialog({
+            title:'Confirm withdrawal',
+            danger:true,
+            ok:'Withdraw',
+            body:`Withdraw <b>${money(a)}</b> via ${method.toUpperCase()}<br>
+            To: <b style="word-break:break-all">${esc(addr)}</b><br><br>
+            Fee: <b>${money(f)}</b> · You receive <b>${money(Math.max(0,a-f))}</b>.`
+          });
+
+          if(!okY)return;
+
+          try{
+            wd=await API.createWithdrawal({
+              method,
+              address:addr,
+              amount:a
+            });
+
+            Auth.bump('real',-wd.total);
+
+            toast('ok','Withdrawal submitted',`${money(wd.total)} deducted.`);
+
+            phase='track';
+            draw();
+
+          }catch(e){
+            toast('warn','Withdrawal rejected',e.message);
+          }
+        };
+
       }else if(phase==='track'){
-        body.innerHTML=`<div class="pn"><h3 style="font-size:15px;margin-bottom:4px">Withdrawing ${money(wd.amount)} via ${wd.method.toUpperCase()}</h3>
-          <p class="hint" style="margin:0 0 12px">To <b>${esc(wd.address.length>22?wd.address.slice(0,10)+'…'+wd.address.slice(-6):wd.address)}</b></p>
-          <div id="wst"></div></div>`;
-        const st=['Request submitted','Compliance approved',wd.method==='mpesa'?'Sending M-Pesa (B2C)':'Broadcasting payment','Sent'];
-        (async()=>{for(let i=0;i<st.length;i++){
-          $('#wst').innerHTML=st.map((n,j)=>
-            `<div class="stg ${j<i?'done':j===i?'run':''}">${icon(j<i?'check':'clock',14)}<span>${n}</span>${j===i?'<i class="spin"></i>':''}</div>`).join('');
-          await sleep(i===2?3500:2000);}
-          phase='done';draw();})();
+
+        body.innerHTML=`
+          <div class="pn">
+            <h3 style="font-size:15px;margin-bottom:4px">
+              Withdrawing ${money(wd.amount)} via ${wd.method.toUpperCase()}
+            </h3>
+            <p class="hint" style="margin:0 0 12px">
+              To <b>${esc(wd.address.length>22?wd.address.slice(0,10)+'…'+wd.address.slice(-6):wd.address)}</b>
+            </p>
+            <div id="wst"></div>
+          </div>
+        `;
+
+        const st=[
+          'Request submitted',
+          'Compliance approved',
+          method==='mpesa'?'Sending M-Pesa (B2C)':'Broadcasting payment',
+          'Sent'
+        ];
+
+        (async()=>{
+          for(let i=0;i<st.length;i++){
+            $('#wst').innerHTML=st.map((n,j)=>
+              `<div class="stg ${j<i?'done':j===i?'run':''}">
+                ${icon(j<i?'check':'clock',14)}
+                <span>${n}</span>
+                ${j===i?'<i class="spin"></i>':''}
+              </div>`
+            ).join('');
+
+            await sleep(i===2?3500:2000);
+          }
+
+          phase='done';
+          draw();
+        })();
+
       }else{
-        body.innerHTML=`<div class="pn" style="text-align:center;padding:34px 16px">
-          <div class="big-check">${icon('check',26)}</div>
-          <h3 style="font-size:17px;margin-bottom:4px">${money(wd.total)} sent</h3>
-          <p class="hint" style="margin:0 0 16px">${money(wd.amount)} + ${money(wd.fee)} fee via ${wd.method.toUpperCase()}.</p>
-          <button class="btn btn-up big" id="w-again">New withdrawal</button></div>
-          ${recentHTML(txs.filter(t=>t.type==='withdrawal').slice(0,5))}`;
-        $('#w-again').onclick=()=>{phase='form';wd=null;draw()};
+
+        body.innerHTML=`
+          <div class="pn" style="text-align:center;padding:34px 16px">
+            <div class="big-check">${icon('check',26)}</div>
+            <h3 style="font-size:17px;margin-bottom:4px">${money(wd.total)} sent</h3>
+            <p class="hint" style="margin:0 0 16px">
+              ${money(wd.amount)} + ${money(wd.fee)} fee via ${wd.method.toUpperCase()}.
+            </p>
+            <button class="btn btn-up big" id="w-again">New withdrawal</button>
+          </div>
+          ${recentHTML(txs.filter(t=>t.type==='withdrawal').slice(0,5))}
+        `;
+
+        $('#w-again').onclick=()=>{
+          phase='select';
+          wd=null;
+          draw();
+        };
       }
     })();
   }
-  function wireForm(){
-    $$('.mrow',app).forEach(b=>b.onclick=()=>{method=b.dataset.m;draw()});
-    $$('.qchips button[data-q]',app).forEach(b=>b.onclick=()=>{
-      if(b.dataset.q==='max'){const bal=Auth.u.wallets.real;
-        $('#w-amt').value=Math.max(0,Math.floor((method==='card'?bal/1.015:bal-feeOf(method))*100)/100);}
-      else $('#w-amt').value=b.dataset.q;calc()});
-    const calc=()=>{const a=parseFloat($('#w-amt').value)||0,f=feeOfAmt(a);
-      $('#w-fee').textContent=money(f);
-      $('#w-net').textContent=money(Math.max(0,a-f));
-      const kes=$('#w-kes');if(kes)kes.textContent='KES '+Math.ceil((a-f)*KES_PER_USD).toLocaleString();};
-    $('#w-amt').oninput=calc;calc();
-    $('#w-go').onclick=async()=>{
-      const a=parseFloat($('#w-amt').value)||0,addr=$('#w-addr').value.trim(),f=feeOfAmt(a);
-      if(!(a>=10))return toast('warn','Too small','Minimum withdrawal is $10.00.');
-      const okY=await confirmDialog({title:'Confirm withdrawal',danger:true,ok:'Send it',
-        body:`Send <b>${money(a)}</b> via ${method.toUpperCase()}${method==='mpesa'?` (≈ KES ${Math.ceil((a-f)*KES_PER_USD).toLocaleString()})`:''}<br>To: <b style="word-break:break-all">${esc(addr)}</b><br><br>Fee <b>${money(f)}</b> · you receive <b>${money(a-f)}</b>. Can't be reversed.`});
-      if(!okY)return;
-      try{wd=await API.createWithdrawal({method,address:addr,amount:a});
-        Auth.bump('real',-wd.total);
-        toast('ok','Withdrawal submitted',`${money(wd.total)} deducted.`);
-        phase='track';draw();
-      }catch(e){toast('warn','Withdrawal rejected',e.message)}
-    };
-  }
+
   draw();
 }
+
 
 /* ═══ ACCA ═══ */
 function Acca(app){
